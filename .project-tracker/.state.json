@@ -1,0 +1,204 @@
+{
+  "files": {
+    "INDEX.md": {
+      "baseline": "be1ebb2d831725164240d1761ee6f07ad989ff8f",
+      "matched_paths": [
+        ".cargo/config.toml",
+        ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
+        "Cargo.lock",
+        "Cargo.toml",
+        "README.md",
+        "texpand-cli/Cargo.toml",
+        "texpand-core/Cargo.toml",
+        "texpand-vscode/Cargo.toml",
+        "texpand-vscode/extension/package.json"
+      ],
+      "updated": "2026-05-29T14:24:46Z"
+    },
+    "api.md": {
+      "baseline": "be1ebb2d831725164240d1761ee6f07ad989ff8f",
+      "matched_paths": [
+        "README.md",
+        "texpand-cli/src/config.rs",
+        "texpand-cli/src/main.rs",
+        "texpand-vscode/extension/package.json",
+        "texpand-vscode/extension/src/extension.ts",
+        "texpand-vscode/extension/src/wasm.ts",
+        "texpand-vscode/src/main.rs"
+      ],
+      "updated": "2026-05-29T14:24:46Z"
+    },
+    "architecture.md": {
+      "baseline": "be1ebb2d831725164240d1761ee6f07ad989ff8f",
+      "matched_paths": [
+        ".claude/CLAUDE.md",
+        "Cargo.toml",
+        "texpand-cli/src/config.rs",
+        "texpand-cli/src/main.rs",
+        "texpand-core/src/compressor.rs",
+        "texpand-core/src/expander.rs",
+        "texpand-core/src/lib.rs",
+        "texpand-core/src/parser.rs",
+        "texpand-core/src/resolver.rs",
+        "texpand-vscode/extension/src/extension.ts",
+        "texpand-vscode/extension/src/wasm.ts",
+        "texpand-vscode/src/main.rs"
+      ],
+      "updated": "2026-05-29T14:24:46Z"
+    },
+    "conventions.md": {
+      "baseline": "be1ebb2d831725164240d1761ee6f07ad989ff8f",
+      "matched_paths": [
+        ".claude/CLAUDE.md",
+        "Cargo.toml",
+        "texpand-cli/Cargo.toml",
+        "texpand-core/Cargo.toml",
+        "texpand-core/src/compressor.rs",
+        "texpand-core/src/expander.rs",
+        "texpand-core/src/lib.rs",
+        "texpand-core/src/parser.rs",
+        "texpand-core/src/resolver.rs",
+        "texpand-vscode/Cargo.toml",
+        "texpand-vscode/extension/eslint.config.mjs",
+        "texpand-vscode/extension/src/extension.ts",
+        "texpand-vscode/extension/src/wasm.ts",
+        "texpand-vscode/extension/tsconfig.json"
+      ],
+      "updated": "2026-05-29T14:24:46Z"
+    },
+    "data-model.md": {
+      "baseline": "be1ebb2d831725164240d1761ee6f07ad989ff8f",
+      "matched_paths": [
+        "Cargo.toml",
+        "texpand-cli/src/config.rs",
+        "texpand-cli/src/main.rs",
+        "texpand-core/src/compressor.rs",
+        "texpand-core/src/expander.rs",
+        "texpand-core/src/lib.rs",
+        "texpand-core/src/parser.rs",
+        "texpand-core/src/resolver.rs",
+        "texpand-vscode/src/main.rs"
+      ],
+      "updated": "2026-05-29T14:24:46Z"
+    },
+    "deployment.md": {
+      "baseline": "be1ebb2d831725164240d1761ee6f07ad989ff8f",
+      "matched_paths": [
+        ".github/workflows/release.yml",
+        "Cargo.toml",
+        "texpand-cli/Cargo.toml",
+        "texpand-vscode/Cargo.toml",
+        "texpand-vscode/extension/package-lock.json",
+        "texpand-vscode/extension/package.json"
+      ],
+      "updated": "2026-05-29T14:24:46Z"
+    },
+    "implementation.md": {
+      "baseline": "be1ebb2d831725164240d1761ee6f07ad989ff8f",
+      "matched_paths": [
+        "README.md",
+        "texpand-cli/src/config.rs",
+        "texpand-cli/src/main.rs",
+        "texpand-core/src/compressor.rs",
+        "texpand-core/src/expander.rs",
+        "texpand-core/src/lib.rs",
+        "texpand-core/src/parser.rs",
+        "texpand-core/src/resolver.rs",
+        "texpand-core/tests/common.rs",
+        "texpand-core/tests/test_basic_expansion.rs",
+        "texpand-core/tests/test_circular_dep.rs",
+        "texpand-core/tests/test_compression.rs",
+        "texpand-core/tests/test_conditional_includes.rs",
+        "texpand-core/tests/test_edge_cases.rs",
+        "texpand-core/tests/test_system_include.rs",
+        "texpand-vscode/extension/src/extension.ts",
+        "texpand-vscode/extension/src/wasm.ts",
+        "texpand-vscode/src/main.rs"
+      ],
+      "updated": "2026-05-29T14:24:46Z"
+    },
+    "modules/cli.md": {
+      "baseline": "be1ebb2d831725164240d1761ee6f07ad989ff8f",
+      "matched_paths": [
+        "README.md",
+        "texpand-cli/Cargo.toml",
+        "texpand-cli/src/config.rs",
+        "texpand-cli/src/main.rs"
+      ],
+      "updated": "2026-05-29T14:24:46Z"
+    },
+    "modules/core.md": {
+      "baseline": "be1ebb2d831725164240d1761ee6f07ad989ff8f",
+      "matched_paths": [
+        "texpand-core/Cargo.toml",
+        "texpand-core/src/compressor.rs",
+        "texpand-core/src/expander.rs",
+        "texpand-core/src/lib.rs",
+        "texpand-core/src/parser.rs",
+        "texpand-core/src/resolver.rs",
+        "texpand-core/tests/common.rs",
+        "texpand-core/tests/test_basic_expansion.rs",
+        "texpand-core/tests/test_circular_dep.rs",
+        "texpand-core/tests/test_compression.rs",
+        "texpand-core/tests/test_conditional_includes.rs",
+        "texpand-core/tests/test_edge_cases.rs",
+        "texpand-core/tests/test_system_include.rs"
+      ],
+      "updated": "2026-05-29T14:24:46Z"
+    },
+    "modules/vscode.md": {
+      "baseline": "be1ebb2d831725164240d1761ee6f07ad989ff8f",
+      "matched_paths": [
+        "texpand-vscode/Cargo.toml",
+        "texpand-vscode/extension/README.md",
+        "texpand-vscode/extension/README.zh-CN.md",
+        "texpand-vscode/extension/l10n/bundle.l10n.json",
+        "texpand-vscode/extension/l10n/bundle.l10n.zh-cn.json",
+        "texpand-vscode/extension/package.json",
+        "texpand-vscode/extension/package.nls.json",
+        "texpand-vscode/extension/package.nls.qps-ploc.json",
+        "texpand-vscode/extension/package.nls.zh-cn.json",
+        "texpand-vscode/extension/src/extension.ts",
+        "texpand-vscode/extension/src/wasm.ts",
+        "texpand-vscode/src/main.rs"
+      ],
+      "updated": "2026-05-29T14:24:46Z"
+    },
+    "progress.md": {
+      "baseline": "be1ebb2d831725164240d1761ee6f07ad989ff8f",
+      "matched_paths": [],
+      "updated": "2026-05-29T14:24:46Z"
+    },
+    "stack.md": {
+      "baseline": "be1ebb2d831725164240d1761ee6f07ad989ff8f",
+      "matched_paths": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
+        "Cargo.lock",
+        "Cargo.toml",
+        "texpand-cli/Cargo.toml",
+        "texpand-core/Cargo.toml",
+        "texpand-vscode/Cargo.toml",
+        "texpand-vscode/extension/package.json"
+      ],
+      "updated": "2026-05-29T14:24:46Z"
+    },
+    "toolchain.md": {
+      "baseline": "be1ebb2d831725164240d1761ee6f07ad989ff8f",
+      "matched_paths": [
+        ".cargo/config.toml",
+        ".claude/CLAUDE.md",
+        ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
+        "Cargo.lock",
+        "Cargo.toml",
+        "texpand-vscode/extension/eslint.config.mjs",
+        "texpand-vscode/extension/package.json",
+        "texpand-vscode/extension/tsconfig.json"
+      ],
+      "updated": "2026-05-29T14:24:46Z"
+    }
+  },
+  "version": 1
+}

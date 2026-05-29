@@ -124,6 +124,32 @@ impl CompressorState {
     }
 }
 
+pub(crate) fn emit_leaf_token(
+    st: &mut CompressorState,
+    node: &tree_sitter::Node,
+    cursor: &tree_sitter::TreeCursor,
+    source: &str,
+) {
+    if node.kind() == "comment" {
+        return;
+    }
+
+    if let Ok(text) = node.utf8_text(source.as_bytes())
+        && !text.is_empty()
+    {
+        st.emit_token(text, node.kind() == "literal_suffix");
+
+        // `#define FOO …` needs a separating space after the macro name so
+        // object-like macros do not become function-like macros.
+        if cursor.field_name() == Some("name")
+            && let Some(parent) = node.parent()
+            && parent.kind() == "preproc_def"
+        {
+            st.ensure_trailing_space();
+        }
+    }
+}
+
 // ── Public API ──────────────────────────────────────────────────────────────
 
 /// Compress C/C++ source code while preserving semantic correctness.
@@ -208,22 +234,8 @@ fn compress_impl(
         let node = cursor.node();
         let is_leaf = node.child_count() == 0;
 
-        if is_leaf
-            && node.kind() != "comment"
-            && let Ok(text) = node.utf8_text(source.as_bytes())
-            && !text.is_empty()
-        {
-            st.emit_token(text, node.kind() == "literal_suffix");
-            // `#define FOO …` — ensure at least one space between the
-            // macro name and the replacement text so that
-            //   #define FOO"abc"   and   #define FOO(expr)
-            // don't become syntactically wrong.
-            if cursor.field_name() == Some("name")
-                && let Some(parent) = node.parent()
-                && parent.kind() == "preproc_def"
-            {
-                st.ensure_trailing_space();
-            }
+        if is_leaf {
+            emit_leaf_token(&mut st, &node, &cursor, source);
         }
 
         if !skip_node(&node, source) && cursor.goto_first_child() {
