@@ -285,10 +285,8 @@ fn expand_recursive(
                 if node.child_count() == 0
                     && let Some(ref mut cs) = cs
                 {
-                    if node.kind() != "comment"
-                        && let Ok(text) = node.utf8_text(source.as_bytes())
-                    {
-                        cs.emit_token(text, node.kind() == "literal_suffix");
+                    if node.kind() != "comment" {
+                        compressor::emit_leaf_token(cs, &node, &cursor, source);
                     }
                     if node_start > byte_pos {
                         output.push_str(&source[byte_pos..node_start]);
@@ -531,5 +529,33 @@ mod tests {
         let result = expand_compressed("main.cpp", src, &MockResolver).unwrap();
         assert!(result.contains("#ifdef USE_FOO\nint a=1;"));
         assert!(result.contains("int x;"));
+    }
+
+    #[test]
+    fn test_compressed_object_like_macro_keeps_space() {
+        let src = "#define LC (i << 1)\nint x = LC;\n";
+        let result = expand_compressed("main.cpp", src, &MockResolver).unwrap();
+        assert!(
+            result.contains("#define LC ("),
+            "object-like macro spacing broken: {result:?}"
+        );
+        assert!(
+            !result.contains("#define LC("),
+            "object-like macro became function-like: {result:?}"
+        );
+    }
+
+    #[test]
+    fn test_compressed_function_like_macro_keeps_no_space() {
+        let src = "#define LC(i) ((i) << 1)\nint x = LC(2);\n";
+        let result = expand_compressed("main.cpp", src, &MockResolver).unwrap();
+        assert!(
+            result.contains("#define LC("),
+            "function-like macro formatting broken: {result:?}"
+        );
+        assert!(
+            !result.contains("#define LC (i)"),
+            "function-like macro got false object-like spacing: {result:?}"
+        );
     }
 }

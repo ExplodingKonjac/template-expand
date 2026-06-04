@@ -15,7 +15,7 @@ The extension runs the core Rust logic via WebAssembly (WASI) — no local CLI t
 ## Features
 
 - **One-click expansion**: Expand all local `#include` headers directly in the editor — via the editor title button, context menu, or command palette.
-- **Safe code compression**: Optionally strip comments and unnecessary whitespace with semantic-aware token merging that won't break your code.
+- **Safe code compression**: Optionally strip comments and unnecessary whitespace with semantic-aware token merging that preserves user-defined literals and macro spacing.
 - **Zero external dependency**: The WASM engine is bundled with the extension. No binary tools or Rust environment needed.
 - **Remote development ready**: Works seamlessly with Remote-SSH, Dev Containers, and VSCode for Web via the virtual file system.
 - **Flexible output**: Copy expanded code to clipboard, or write to a `.expanded.cpp` file alongside the original.
@@ -38,6 +38,7 @@ Search for `texpand` in VSCode settings:
 | `texpand.includePaths` | `string[]` | `["./"]` | Header search paths. Supports workspace-relative or absolute paths. |
 | `texpand.defaultCompression` | `boolean` | `false` | Whether to enable code compression by default. |
 | `texpand.outputMode` | `"clipboard"` / `"newFile"` | `"clipboard"` | Output destination: clipboard, or a new `.expanded.cpp` file. |
+| `texpand.saveBeforeExpansion` | `boolean` | `true` | Whether to save the active file before expansion so the WASM process reads the latest content. |
 
 ## Commands
 
@@ -52,6 +53,12 @@ Search for `texpand` in VSCode settings:
 None yet.
 
 ## Release Notes
+
+### 0.2.2
+
+- Fix: compressed expansion now preserves object-like macro spacing, so macros such as `#define LC (i << 1)` do not become function-like macros.
+- Fix: the standalone compressor and expansion-time compressor now share the same token emission path, including user-defined literal handling.
+- Chore: align Rust crate manifests, VS Code extension manifest, and the npm lockfile on version `0.2.2`.
 
 ### 0.2.0
 

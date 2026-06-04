@@ -8,7 +8,7 @@ Template-Expand 是一个专为 C/C++ Competitive Programming 设计的本地模
 
 - **精确解析**：基于 Tree-sitter 增量解析生成 AST。
 - **循环依赖处理**：将头文件包含关系构建为图，自动检测循环包含并报错，按正确的拓扑排序拼接代码。
-- **安全压缩**：提供可选的代码压缩功能。通过遍历 AST 叶子节点，仅去除注释和多余空格，并在关键词法边界（如标识符之间）保留必要空格，确保压缩后的代码语义不发生任何改变。
+- **安全压缩**：提供可选的代码压缩功能。通过遍历 AST 叶子节点，仅去除注释和多余空格，并在词法边界（如标识符之间）保留必要空格；同时保留用户定义字面量（如 `123_km`）和宏定义中的关键空格，避免对象宏被误压缩成函数宏。
 - **跨平台双端支持**：提供本地命令行工具与 VSCode 扩展两种使用形态，两端共享同一套底层 Rust 解析逻辑。
 
 ## 基础架构概览
@@ -97,6 +97,7 @@ texpand main.cpp --config /path/to/my-config.toml
 | `texpand.includePaths` | `string[]` | `["./"]` | 本地模板头文件的搜索路径。支持相对于当前工作区根目录的相对路径，或系统的绝对路径。 |
 | `texpand.defaultCompression` | `boolean` | `false` | 展开代码时，是否默认开启去注释、去多余空格的 Token 级安全压缩。 |
 | `texpand.outputMode` | `enum` | `"clipboard"` | 结果输出方式。可选值：`"clipboard"` (复制到剪贴板)、`"newFile"` (在当前目录下生成 `.expanded.cpp` 文件)。 |
+| `texpand.saveBeforeExpansion` | `boolean` | `true` | 展开前是否先保存当前编辑器文件，确保 WASM 进程读取到最新内容。 |
 
 ### 注册命令 (Commands)
 
