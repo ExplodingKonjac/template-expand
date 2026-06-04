@@ -25,6 +25,7 @@ Preparing the `0.2.2` maintenance release with compressor correctness fixes and 
 
 ## Recent Work
 
+- local: updated the root and VS Code extension READMEs for `0.2.2`, `saveBeforeExpansion`, and compression correctness fixes
 - local: updated the extension package lockfile root package version to `0.2.2`
 - `7336614` fixed compressed macro spacing so object-like macros no longer become function-like during expansion
 - `7336614` added regression tests for object-like and function-like macro spacing on the compressed path

@@ -1,9 +1,9 @@
 {
   "files": {
     "INDEX.md": {
-      "baseline": "7336614740fff8cd54fb0763af1544da086df7e9",
+      "baseline": "f66e39cb2ad9b62b5f57bafa8ee2d18cdf86d698",
       "changed_fingerprints": {
-        "texpand-vscode/extension/package-lock.json": "e44e45de12582c728ddf212f4fc1b69d2e8afcb8ce8e7e8081094a3e788c3978"
+        "README.md": "806935c899e73c6866646f5bf078ae50ecb1e8928cfacefbb555c60803da35ca"
       },
       "matched_paths": [
         ".cargo/config.toml",
@@ -18,11 +18,13 @@
         "texpand-vscode/extension/package-lock.json",
         "texpand-vscode/extension/package.json"
       ],
-      "updated": "2026-06-04T08:56:57Z"
+      "updated": "2026-06-04T08:59:49Z"
     },
     "api.md": {
-      "baseline": "7336614740fff8cd54fb0763af1544da086df7e9",
-      "changed_fingerprints": {},
+      "baseline": "f66e39cb2ad9b62b5f57bafa8ee2d18cdf86d698",
+      "changed_fingerprints": {
+        "README.md": "806935c899e73c6866646f5bf078ae50ecb1e8928cfacefbb555c60803da35ca"
+      },
       "matched_paths": [
         "README.md",
         "texpand-cli/src/config.rs",
@@ -32,7 +34,7 @@
         "texpand-vscode/extension/src/wasm.ts",
         "texpand-vscode/src/main.rs"
       ],
-      "updated": "2026-06-04T08:56:57Z"
+      "updated": "2026-06-04T08:59:49Z"
     },
     "architecture.md": {
       "baseline": "7336614740fff8cd54fb0763af1544da086df7e9",
@@ -106,8 +108,10 @@
       "updated": "2026-06-04T08:56:57Z"
     },
     "implementation.md": {
-      "baseline": "7336614740fff8cd54fb0763af1544da086df7e9",
-      "changed_fingerprints": {},
+      "baseline": "f66e39cb2ad9b62b5f57bafa8ee2d18cdf86d698",
+      "changed_fingerprints": {
+        "README.md": "806935c899e73c6866646f5bf078ae50ecb1e8928cfacefbb555c60803da35ca"
+      },
       "matched_paths": [
         "README.md",
         "texpand-cli/src/config.rs",
@@ -128,18 +132,20 @@
         "texpand-vscode/extension/src/wasm.ts",
         "texpand-vscode/src/main.rs"
       ],
-      "updated": "2026-06-04T08:56:57Z"
+      "updated": "2026-06-04T08:59:49Z"
     },
     "modules/cli.md": {
-      "baseline": "7336614740fff8cd54fb0763af1544da086df7e9",
-      "changed_fingerprints": {},
+      "baseline": "f66e39cb2ad9b62b5f57bafa8ee2d18cdf86d698",
+      "changed_fingerprints": {
+        "README.md": "806935c899e73c6866646f5bf078ae50ecb1e8928cfacefbb555c60803da35ca"
+      },
       "matched_paths": [
         "README.md",
         "texpand-cli/Cargo.toml",
         "texpand-cli/src/config.rs",
         "texpand-cli/src/main.rs"
       ],
-      "updated": "2026-06-04T08:56:57Z"
+      "updated": "2026-06-04T08:59:49Z"
     },
     "modules/core.md": {
       "baseline": "7336614740fff8cd54fb0763af1544da086df7e9",
@@ -162,8 +168,11 @@
       "updated": "2026-06-04T08:56:57Z"
     },
     "modules/vscode.md": {
-      "baseline": "7336614740fff8cd54fb0763af1544da086df7e9",
-      "changed_fingerprints": {},
+      "baseline": "f66e39cb2ad9b62b5f57bafa8ee2d18cdf86d698",
+      "changed_fingerprints": {
+        "texpand-vscode/extension/README.md": "3c04abc8e1a08d3e4d66130bf5fecaa1d26318fe4ff2afcb8a726a45407937d3",
+        "texpand-vscode/extension/README.zh-CN.md": "401a0fd9075c62d773e709b2944e60f7dedde1b5990b8a1fcbb3422084498eab"
+      },
       "matched_paths": [
         "texpand-vscode/Cargo.toml",
         "texpand-vscode/extension/README.md",
@@ -178,15 +187,17 @@
         "texpand-vscode/extension/src/wasm.ts",
         "texpand-vscode/src/main.rs"
       ],
-      "updated": "2026-06-04T08:56:57Z"
+      "updated": "2026-06-04T08:59:49Z"
     },
     "progress.md": {
-      "baseline": "7336614740fff8cd54fb0763af1544da086df7e9",
+      "baseline": "f66e39cb2ad9b62b5f57bafa8ee2d18cdf86d698",
       "changed_fingerprints": {
-        "texpand-vscode/extension/package-lock.json": "e44e45de12582c728ddf212f4fc1b69d2e8afcb8ce8e7e8081094a3e788c3978"
+        "README.md": "806935c899e73c6866646f5bf078ae50ecb1e8928cfacefbb555c60803da35ca",
+        "texpand-vscode/extension/README.md": "3c04abc8e1a08d3e4d66130bf5fecaa1d26318fe4ff2afcb8a726a45407937d3",
+        "texpand-vscode/extension/README.zh-CN.md": "401a0fd9075c62d773e709b2944e60f7dedde1b5990b8a1fcbb3422084498eab"
       },
       "matched_paths": [],
-      "updated": "2026-06-04T08:56:57Z"
+      "updated": "2026-06-04T08:59:49Z"
     },
     "stack.md": {
       "baseline": "7336614740fff8cd54fb0763af1544da086df7e9",
