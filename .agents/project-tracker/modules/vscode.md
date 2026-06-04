@@ -15,7 +15,7 @@ sources:
 
 VS Code frontend composed of a Rust WASI process and a TypeScript extension host wrapper. It runs the same core expansion logic inside editor workflows and returns results to the clipboard or a sibling file.
 
-The Rust crate and extension manifest are now aligned on version `0.2.2`, and this module owns the extension-localized strings and README surface.
+The Rust crate, extension manifest, and extension lockfile are now aligned on version `0.2.2`, and this module owns the extension-localized strings and README surface.
 
 ## Entry Points
 

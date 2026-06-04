@@ -6,6 +6,7 @@ sources:
   - "texpand-cli/Cargo.toml"
   - "texpand-vscode/Cargo.toml"
   - "texpand-vscode/extension/package.json"
+  - "texpand-vscode/extension/package-lock.json"
   - ".github/workflows/*.yml"
 ---
 
@@ -18,7 +19,7 @@ sources:
 | Language | Rust 2024 edition, TypeScript |
 | Runtime / VM | Native binaries for CLI, WASI/WASM for VS Code core, Node.js 22 in CI for extension tooling |
 | Package manager | Cargo workspace + npm (`package-lock.json`) |
-| Release version | `0.2.2` across workspace crates and VS Code package metadata |
+| Release version | `0.2.2` across workspace crates, VS Code package metadata, and npm lockfile |
 
 ## Frameworks & Libraries
 

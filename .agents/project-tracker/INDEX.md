@@ -7,6 +7,7 @@ sources:
   - ".cargo/config.toml"
   - "texpand-*/Cargo.toml"
   - "texpand-vscode/extension/package.json"
+  - "texpand-vscode/extension/package-lock.json"
 ---
 
 # PROJECT: Template-Expand
@@ -39,7 +40,7 @@ Rust monorepo for expanding local C/C++ template headers into a single-file subm
 - `texpand-core` is intentionally I/O-free and exposes the reusable expansion engine.
 - `texpand-cli` provides local filesystem, config, and clipboard integration.
 - `texpand-vscode` compiles the Rust frontend to WASI/WASM and wraps it in a VS Code extension.
-- Workspace crate manifests and extension package metadata are currently aligned on release version `0.2.2`.
+- Workspace crate manifests, extension package metadata, and extension lockfile are currently aligned on release version `0.2.2`.
 - Releases publish native CLI binaries and a `.vsix` extension artifact.
 
 ## Quick Reference Commands

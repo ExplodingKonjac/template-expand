@@ -5,6 +5,7 @@ sources:
   - "Cargo.toml"
   - "Cargo.lock"
   - "texpand-vscode/extension/package.json"
+  - "texpand-vscode/extension/package-lock.json"
   - "texpand-vscode/extension/tsconfig.json"
   - "texpand-vscode/extension/eslint.config.mjs"
   - ".claude/CLAUDE.md"
@@ -22,7 +23,7 @@ sources:
 | npm scripts | `npm run vscode:prepublish` | Optimized WASM + bundled extension JS |
 | VSCE | `npm run package` | `.vsix` extension artifact |
 
-Current package metadata is aligned for the next `0.2.2` release cut across the Cargo workspace and the VS Code extension manifest.
+Current package metadata is aligned for the next `0.2.2` release cut across the Cargo workspace, the VS Code extension manifest, and the extension npm lockfile.
 
 ## Linting & Formatting
 

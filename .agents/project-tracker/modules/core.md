@@ -30,5 +30,5 @@ Shared expansion engine for all frontends. It parses C/C++ code, resolves local 
 
 - No direct filesystem I/O.
 - Expansion deduplication is keyed by preprocessing context.
-- Shared compressor leaf emission avoids semantic drift between standalone compression and compressed expansion.
+- Shared compressor leaf emission avoids semantic drift between standalone compression and compressed expansion, including user-defined literal suffixes and object-like macro spacing.
 - Integration tests use `FixtureResolver` to keep scenarios deterministic and fast.

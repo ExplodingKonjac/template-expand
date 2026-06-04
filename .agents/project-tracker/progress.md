@@ -15,7 +15,7 @@ Preparing the `0.2.2` maintenance release with compressor correctness fixes and 
 - [x] Tagged release workflow for native binaries and `.vsix` artifacts
 - [x] Localization support and `saveBeforeExpansion` extension setting
 - [x] Shared compressor leaf-emission path to preserve object-like macro spacing during compressed expansion
-- [x] Version manifests aligned on `0.2.2` across workspace crates and the VS Code extension package
+- [x] Version manifests and the extension npm lockfile aligned on `0.2.2`
 
 ## Known Issues / Technical Debt
 
@@ -25,9 +25,10 @@ Preparing the `0.2.2` maintenance release with compressor correctness fixes and 
 
 ## Recent Work
 
-- local: fixed compressed macro spacing so object-like macros no longer become function-like during expansion
-- local: added regression tests for object-like and function-like macro spacing on the compressed path
-- local: bumped workspace and extension manifest versions to `0.2.2`
+- local: updated the extension package lockfile root package version to `0.2.2`
+- `7336614` fixed compressed macro spacing so object-like macros no longer become function-like during expansion
+- `7336614` added regression tests for object-like and function-like macro spacing on the compressed path
+- `7336614` aligned workspace and extension package manifests on `0.2.2`
 - `be1ebb2` merged PR #7 into `main`
 - `d0fff49` fixed formatting to satisfy CI
 - `28063d3` updated project tracker materials
@@ -41,4 +42,4 @@ Preparing the `0.2.2` maintenance release with compressor correctness fixes and 
 - Add explicit coverage tooling/reporting for the Rust core.
 - Consider extension-side lint enforcement in CI.
 - Evaluate end-to-end tests for the VS Code wrapper around the WASI process.
-- Cut and validate the `0.2.2` release artifacts once remaining lockfile/versioning workflow decisions are settled.
+- Cut and validate the `0.2.2` release artifacts now that manifest and lockfile versioning are aligned.

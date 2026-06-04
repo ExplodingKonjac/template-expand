@@ -22,7 +22,7 @@ sources:
 
 - CLI packaging is target-specific binary output renamed to `texpand-<target>`.
 - Extension packaging depends on the WASM artifact plus bundled TypeScript output and is wrapped into a `.vsix`.
-- The current in-repo manifest/package version target is `0.2.2`.
+- The current in-repo manifest/package version target is `0.2.2`, including the extension package lockfile root package entry.
 - Release automation uploads all artifacts to a tagged GitHub Release.
 
 ## Environments

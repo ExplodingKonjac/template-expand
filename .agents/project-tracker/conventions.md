@@ -53,7 +53,7 @@ sources:
 | Source code | `texpand-core/src`, `texpand-cli/src`, `texpand-vscode/src`, `texpand-vscode/extension/src` | Organized by crate/frontend responsibility |
 | Tests | `texpand-core/tests` | Integration-style coverage around the expansion engine |
 | Configuration | repo root, `.github/workflows/`, `texpand-vscode/extension/` | Cargo and npm metadata live next to their package roots |
-| Documentation | `README.md`, `.claude/CLAUDE.md`, `.project-tracker/` | README is user-facing; tracker docs are maintenance-facing |
+| Documentation | `README.md`, `.claude/CLAUDE.md`, `.agents/project-tracker/` | README is user-facing; tracker docs are maintenance-facing |
 
 ## Import / Module Conventions
 

@@ -28,7 +28,7 @@ sources:
 - Context normalization is token-based rather than whitespace-based, so logically identical conditions like `#if A == B` and `#if A==B` are treated the same.
 - Circular includes are detected via an `expanding` set representing the active recursion stack.
 - `compressor.rs` walks AST leaves and removes comments/extra whitespace while preserving token boundaries, preprocessor newlines, and macro spacing.
-- Standalone compression and expansion-time compression now share the same leaf-emission helper so object-like macros such as `#define LC (i << 1)` cannot be rewritten into function-like macros.
+- Standalone compression and expansion-time compression now share the same leaf-emission helper. That helper preserves user-defined literal suffixes and keeps object-like macros such as `#define LC (i << 1)` from being rewritten into function-like macros.
 - The VS Code wrapper converts host paths into WASI-visible paths and mounts absolute include paths only when they exist.
 
 ## Error Handling Strategy
@@ -46,7 +46,7 @@ sources:
 | Integration | `texpand-core/tests/*.rs` | Deep expansion chains, deduplication, circular detection, compression, conditionals, system includes |
 | E2E | `fixtures/` plus CLI/manual runs | Representative filesystem trees for real-world expansion scenarios |
 
-Recent regression coverage now explicitly checks both object-like and function-like macro spacing on the compressed expansion path.
+Recent regression coverage explicitly checks user-defined literal suffixes plus object-like and function-like macro spacing on the compressed expansion path.
 
 ## Performance Considerations
 
