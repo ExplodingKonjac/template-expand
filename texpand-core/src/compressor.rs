@@ -1,5 +1,3 @@
-use tree_sitter::Tree;
-
 // ── CompressorState: reusable compression state machine ─────────────────────
 
 /// Reusable state machine for compressing C/C++ token output during a
@@ -182,59 +180,6 @@ pub(crate) fn emit_leaf_token(
     }
 }
 
-// ── Public API ──────────────────────────────────────────────────────────────
-
-/// Compress C/C++ source code while preserving semantic correctness.
-///
-/// Rules:
-/// - Discard comments (AST node kind `"comment"`).
-/// - Insert a space between two adjacent identifier-like tokens
-///   (last char and first char are both `[a-zA-Z0-9_]`).
-/// - Concatenate symbols directly without added spaces.
-/// - Force `'\n'` around every `preproc_*` directive line, and put a compound
-///   directive's body on its own line below the header.
-pub fn compress(tree: &Tree, source: &str) -> String {
-    let mut st = CompressorState::new(source.len() / 2);
-    let mut cursor = tree.walk();
-
-    loop {
-        let node = cursor.node();
-        let is_leaf = node.child_count() == 0;
-
-        if is_leaf {
-            emit_leaf_token(&mut st, &node, &cursor, source);
-        }
-
-        // Children are entered as usual — including the ones whose text is
-        // dropped — so that enter/exit_preproc_directive stay balanced on the
-        // way back up the tree.
-        if cursor.goto_first_child() {
-            if is_preproc_directive(node.kind()) {
-                st.enter_preproc_directive();
-                if is_compound_directive(node.kind()) {
-                    st.enter_compound_directive();
-                } else {
-                    st.enter_preproc_child();
-                }
-            }
-            continue;
-        }
-
-        loop {
-            if cursor.goto_next_sibling() {
-                st.on_next_sibling(&cursor, source);
-                break;
-            }
-            if !cursor.goto_parent() {
-                return st.finish();
-            }
-            if is_preproc_directive(cursor.node().kind()) {
-                st.exit_preproc_directive(cursor.node().kind());
-            }
-        }
-    }
-}
-
 // ── Node-kind predicates ────────────────────────────────────────────────────
 
 /// Whether a token opens a preprocessor *directive line* and therefore has to
@@ -279,7 +224,45 @@ mod tests {
 
     fn compress_source(source: &str) -> String {
         let tree = parse_source(source).unwrap();
-        compress(&tree, source)
+        let mut st = CompressorState::new(source.len() / 2);
+        let mut cursor = tree.walk();
+
+        loop {
+            let node = cursor.node();
+            let is_leaf = node.child_count() == 0;
+
+            if is_leaf {
+                emit_leaf_token(&mut st, &node, &cursor, source);
+            }
+
+            // Children are entered as usual — including the ones whose text is
+            // dropped — so that enter/exit_preproc_directive stay balanced on
+            // the way back up the tree.
+            if cursor.goto_first_child() {
+                if is_preproc_directive(node.kind()) {
+                    st.enter_preproc_directive();
+                    if is_compound_directive(node.kind()) {
+                        st.enter_compound_directive();
+                    } else {
+                        st.enter_preproc_child();
+                    }
+                }
+                continue;
+            }
+
+            loop {
+                if cursor.goto_next_sibling() {
+                    st.on_next_sibling(&cursor, source);
+                    break;
+                }
+                if !cursor.goto_parent() {
+                    return st.finish();
+                }
+                if is_preproc_directive(cursor.node().kind()) {
+                    st.exit_preproc_directive(cursor.node().kind());
+                }
+            }
+        }
     }
 
     #[test]
