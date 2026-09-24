@@ -8,7 +8,9 @@ pub struct CompressorState {
     pub output: String,
     prev_last: Option<char>,
     compound_depth: usize,
-    body_nl_counter: Option<usize>,
+    /// Whether the newline that separates the enclosing compound directive's
+    /// header (`#ifdef FOO`) from its body still has to be emitted.
+    pending_body_newline: bool,
 }
 
 impl CompressorState {
@@ -17,7 +19,7 @@ impl CompressorState {
             output: String::with_capacity(capacity),
             prev_last: None,
             compound_depth: 0,
-            body_nl_counter: None,
+            pending_body_newline: false,
         }
     }
 
@@ -39,17 +41,13 @@ impl CompressorState {
         }
     }
 
-    /// Emit a single token, applying identifier-spacing and `#`-newline rules.
+    /// Emit a single token, applying identifier-spacing rules.
     ///
     /// Set `skip_space_before` to `true` to suppress the identifier-space
     /// insertion for the current token (used for `literal_suffix` inside a
     /// `user_defined_literal` node, where `123_km` must remain `123_km`).
     pub fn emit_token(&mut self, text: &str, skip_space_before: bool) {
         if let Some(ch) = text.chars().next() {
-            // Any `#` leaf must sit on its own line.
-            if ch == '#' && !self.output.is_empty() && !self.output.ends_with('\n') {
-                self.output.push('\n');
-            }
             if !skip_space_before
                 && let Some(prev) = self.prev_last
                 && is_ident_char(prev)
@@ -62,59 +60,87 @@ impl CompressorState {
         }
     }
 
-    /// Called before entering any preproc directive node.
-    pub fn enter_preproc_directive(&mut self) {
+    /// Emit a token that opens a preprocessor directive line (`#include`,
+    /// `#endif`, `#pragma`, …), making sure it starts on a fresh line.
+    ///
+    /// Whether a token opens a directive is decided by the caller from the node
+    /// kind (see `opens_preproc_line`) and not from the token text: inside a
+    /// directive argument a leading `#` is the stringize operator and must be
+    /// left where it is.
+    pub fn emit_directive(&mut self, text: &str) {
         if !self.output.is_empty() && !self.output.ends_with('\n') {
             self.output.push('\n');
-            self.prev_last = None;
         }
+        self.emit_token(text, false);
+    }
+
+    /// Called before entering any preproc directive node.
+    pub fn enter_preproc_directive(&mut self) {
+        self.ensure_newline();
     }
 
     /// Called when entering a compound preproc directive (#ifdef, #if).
-    pub fn enter_compound_directive(&mut self, kind: &str) {
+    pub fn enter_compound_directive(&mut self) {
         self.compound_depth += 1;
-        self.body_nl_counter = Some(body_siblings_before_body(kind));
+        self.pending_body_newline = true;
     }
 
-    /// Called after `goto_next_sibling` inside a compound preproc to detect
-    /// when the walker reaches the body.
-    pub fn on_next_sibling(&mut self, node: &tree_sitter::Node, source: &str) {
-        if self.compound_depth > 0
-            && let Some(ref mut remaining) = self.body_nl_counter
-            && node.child_count() > 0
-        {
-            let t = node.utf8_text(source.as_bytes()).unwrap_or("");
-            if !t.starts_with('#') {
-                if *remaining == 0 && !self.output.ends_with('\n') {
-                    self.output.push('\n');
-                    self.prev_last = None;
-                }
-                if *remaining == 0 {
-                    self.body_nl_counter = None;
-                } else {
-                    *remaining = remaining.saturating_sub(1);
-                }
-            }
+    /// Called after `goto_next_sibling` inside a compound preproc directive, to
+    /// separate the directive header (`#ifdef FOO`) from its body.
+    ///
+    /// Whether the sibling is body content is decided from the grammar's field
+    /// names, not by counting siblings. In every conditional rule the body is
+    /// the unfielded `repeat(...)`, while the header's own parts are fielded
+    /// (`condition`, `name`, `parameters`, `value`, `alternative`). A counting
+    /// scheme gets this wrong whenever the condition is a bare identifier — a
+    /// leaf, so it is never counted — and whenever the directive carries a
+    /// non-leaf sub-element such as a macro's `parameters`.
+    pub fn on_next_sibling(&mut self, cursor: &tree_sitter::TreeCursor, source: &str) {
+        if !self.pending_body_newline || self.compound_depth == 0 {
+            return;
         }
+
+        let node = cursor.node();
+
+        // Bare tokens (`#endif`, `;`, …) are leaves and never need a separator
+        // of their own.
+        if node.child_count() == 0 {
+            return;
+        }
+
+        // A fielded child belongs to the directive's own syntax, not its body.
+        if cursor.field_name().is_some() {
+            return;
+        }
+
+        // A nested directive opens its own line through `emit_directive`.
+        if node
+            .utf8_text(source.as_bytes())
+            .is_ok_and(|text| text.starts_with('#'))
+        {
+            return;
+        }
+
+        self.ensure_newline();
+        self.pending_body_newline = false;
     }
 
     /// Called when exiting a preproc directive (via goto_parent).
     pub fn exit_preproc_directive(&mut self, kind: &str) {
-        self.output.push('\n');
+        self.ensure_newline();
         self.prev_last = None;
         if is_compound_directive(kind) {
             self.compound_depth = self.compound_depth.saturating_sub(1);
         }
-        self.body_nl_counter = None;
+        self.pending_body_newline = false;
     }
 
-    /// Called after `enter_preproc_directive` for any preproc directive
-    /// that lives inside a compound block (including `#else`, `#elif`).
-    /// Sets up the body newline counter so `on_next_sibling` can insert
-    /// `\n` before the body.
-    pub fn enter_preproc_child(&mut self, kind: &str) {
+    /// Called after `enter_preproc_directive` for any preproc directive that
+    /// lives inside a compound block (including `#else`, `#elif`), so that
+    /// `on_next_sibling` can separate its header from its body.
+    pub fn enter_preproc_child(&mut self) {
         if self.compound_depth > 0 {
-            self.body_nl_counter = Some(body_siblings_before_body(kind));
+            self.pending_body_newline = true;
         }
     }
 
@@ -137,13 +163,19 @@ pub(crate) fn emit_leaf_token(
     if let Ok(text) = node.utf8_text(source.as_bytes())
         && !text.is_empty()
     {
-        st.emit_token(text, node.kind() == "literal_suffix");
+        if opens_preproc_line(node.kind()) {
+            st.emit_directive(text);
+        } else {
+            st.emit_token(text, node.kind() == "literal_suffix");
+        }
 
         // `#define FOO …` needs a separating space after the macro name so
-        // object-like macros do not become function-like macros.
+        // object-like macros do not become function-like macros. A macro with
+        // no replacement list at all (`#define GUARD`) needs none.
         if cursor.field_name() == Some("name")
             && let Some(parent) = node.parent()
             && parent.kind() == "preproc_def"
+            && parent.child_by_field_name("value").is_some()
         {
             st.ensure_trailing_space();
         }
@@ -159,34 +191,60 @@ pub(crate) fn emit_leaf_token(
 /// - Insert a space between two adjacent identifier-like tokens
 ///   (last char and first char are both `[a-zA-Z0-9_]`).
 /// - Concatenate symbols directly without added spaces.
-/// - Before entering and after exiting any `preproc_*` subtree, force `'\n'`.
-///   For compound preproc constructs (`preproc_ifdef`, `preproc_if`), also
-///   insert `'\n'` before body content so `#ifdef FOO` and its body are
-///   separated by a newline.
+/// - Force `'\n'` around every `preproc_*` directive line, and put a compound
+///   directive's body on its own line below the header.
 pub fn compress(tree: &Tree, source: &str) -> String {
-    compress_impl(tree, source, |_node, _src| false)
-}
+    let mut st = CompressorState::new(source.len() / 2);
+    let mut cursor = tree.walk();
 
-/// Like `compress`, but also strips `#include` and `#pragma once` lines
-/// in a single tree traversal — avoiding a second parse.
-///
-/// The caller passes the **original (un-stripped)** source and tree; this
-/// function skips `preproc_include` and `#pragma once` subtrees entirely
-/// (no content emitted, no trailing `\n`).
-pub fn compress_stripped(tree: &Tree, source: &str) -> String {
-    compress_impl(tree, source, is_strip_node)
-}
+    loop {
+        let node = cursor.node();
+        let is_leaf = node.child_count() == 0;
 
-// ── Private implementation ──────────────────────────────────────────────────
+        if is_leaf {
+            emit_leaf_token(&mut st, &node, &cursor, source);
+        }
 
-fn is_strip_node(node: &tree_sitter::Node, source: &str) -> bool {
-    match node.kind() {
-        "preproc_include" => true,
-        "preproc_call" => node
-            .utf8_text(source.as_bytes())
-            .is_ok_and(|t| t.trim() == "#pragma once"),
-        _ => false,
+        // Children are entered as usual — including the ones whose text is
+        // dropped — so that enter/exit_preproc_directive stay balanced on the
+        // way back up the tree.
+        if cursor.goto_first_child() {
+            if is_preproc_directive(node.kind()) {
+                st.enter_preproc_directive();
+                if is_compound_directive(node.kind()) {
+                    st.enter_compound_directive();
+                } else {
+                    st.enter_preproc_child();
+                }
+            }
+            continue;
+        }
+
+        loop {
+            if cursor.goto_next_sibling() {
+                st.on_next_sibling(&cursor, source);
+                break;
+            }
+            if !cursor.goto_parent() {
+                return st.finish();
+            }
+            if is_preproc_directive(cursor.node().kind()) {
+                st.exit_preproc_directive(cursor.node().kind());
+            }
+        }
     }
+}
+
+// ── Node-kind predicates ────────────────────────────────────────────────────
+
+/// Whether a token opens a preprocessor *directive line* and therefore has to
+/// start on a fresh line — `#include`, `#endif`, `#define`, `#pragma`, …
+///
+/// This is deliberately a node-kind test rather than `text.starts_with('#')`:
+/// inside a directive argument `#` and `##` are the stringize and token-paste
+/// operators, so `#define STR(x) #x` must keep its replacement list in place.
+pub(crate) fn opens_preproc_line(kind: &str) -> bool {
+    kind.starts_with('#') || kind == "preproc_directive"
 }
 
 /// Top-level preprocessor *directive* nodes — these open a preprocessing
@@ -206,64 +264,6 @@ pub(crate) fn is_preproc_directive(kind: &str) -> bool {
 /// spans multiple logical lines (e.g. `#ifdef … #endif`).
 pub(crate) fn is_compound_directive(kind: &str) -> bool {
     kind == "preproc_ifdef" || kind == "preproc_if"
-}
-
-/// How many non-`#` non-leaf siblings appear *before* the body content
-/// inside this directive.
-///
-/// `preproc_if` / `preproc_elif` / `preproc_elifdef`:
-///   `#if`, CONDITION(non-leaf), BODY(non-leaf) → 1 (skip condition)
-/// `preproc_ifdef` / `preproc_else` / everything else:
-///   `#ifdef`, FOO(leaf), BODY(non-leaf) → 0 (first non-leaf IS body)
-fn body_siblings_before_body(kind: &str) -> usize {
-    match kind {
-        "preproc_if" | "preproc_elif" | "preproc_elifdef" => 1,
-        _ => 0,
-    }
-}
-
-fn compress_impl(
-    tree: &Tree,
-    source: &str,
-    mut skip_node: impl FnMut(&tree_sitter::Node, &str) -> bool,
-) -> String {
-    let mut st = CompressorState::new(source.len() / 2);
-    let mut cursor = tree.walk();
-
-    loop {
-        let node = cursor.node();
-        let is_leaf = node.child_count() == 0;
-
-        if is_leaf {
-            emit_leaf_token(&mut st, &node, &cursor, source);
-        }
-
-        if !skip_node(&node, source) && cursor.goto_first_child() {
-            if is_preproc_directive(node.kind()) {
-                st.enter_preproc_directive();
-            }
-            if is_compound_directive(node.kind()) {
-                st.enter_compound_directive(node.kind());
-            }
-            if st.compound_depth > 0 && is_preproc_directive(node.kind()) {
-                st.body_nl_counter = Some(body_siblings_before_body(node.kind()));
-            }
-            continue;
-        }
-
-        loop {
-            if cursor.goto_next_sibling() {
-                st.on_next_sibling(&cursor.node(), source);
-                break;
-            }
-            if !cursor.goto_parent() {
-                return st.finish();
-            }
-            if is_preproc_directive(cursor.node().kind()) {
-                st.exit_preproc_directive(cursor.node().kind());
-            }
-        }
-    }
 }
 
 pub(crate) fn is_ident_char(c: char) -> bool {
@@ -558,6 +558,146 @@ func();
         assert!(
             s.contains("114min"),
             "literal without '_' prefix broken: {s:?}"
+        );
+    }
+
+    // ── Directives with a value-less or non-leaf header ─────────────────
+
+    #[test]
+    fn test_value_less_define_has_no_trailing_space() {
+        // `#define GUARD` has no replacement list, so no separator is needed.
+        let s = compress_source("#ifndef H\n#define H\n#endif\n");
+        assert!(
+            !s.contains("#define H \n"),
+            "stray trailing space after macro name: {s:?}"
+        );
+        assert!(s.contains("#define H\n"), "guard define lost: {s:?}");
+    }
+
+    #[test]
+    fn test_function_like_define_inside_ifdef_keeps_params() {
+        // `preproc_params` is a non-leaf child of the directive. It is *not* the
+        // compound directive's body and must not be pushed onto its own line.
+        let s = compress_source("#ifdef DBG\n#define dbg(x) ((x))\n#endif\n");
+        assert!(
+            s.contains("#define dbg(x)"),
+            "macro header must stay on one line: {s:?}"
+        );
+        assert!(
+            !s.contains("#define dbg\n"),
+            "macro params were split off: {s:?}"
+        );
+    }
+
+    #[test]
+    fn test_function_like_define_in_both_branches() {
+        let s = compress_source("#ifdef A\n#define M(x) x\n#else\n#define M(x) 0\n#endif\n");
+        assert_eq!(
+            s.matches("#define M(x)").count(),
+            2,
+            "both branches must keep the parameter list: {s:?}"
+        );
+        assert!(!s.contains("#define M\n"), "params split off: {s:?}");
+    }
+
+    #[test]
+    fn test_object_like_define_inside_ifdef() {
+        let s = compress_source("#ifdef A\n#define Y 5\nint z;\n#endif\n");
+        assert!(s.contains("#define Y 5\n"), "define value lost: {s:?}");
+        assert!(s.contains("\nint z;"), "body not separated: {s:?}");
+    }
+
+    // ── Bare-identifier conditions (the condition is a leaf) ────────────
+
+    #[test]
+    fn test_bare_identifier_if_condition() {
+        // `#if LOCAL` — the condition is a leaf, so a sibling count would be
+        // consumed by the body and the separator would land inside it.
+        let s = compress_source("#if LOCAL\nfoo();\n#endif\n");
+        assert!(
+            s.contains("#if LOCAL\nfoo();"),
+            "statement split by a stray newline: {s:?}"
+        );
+        assert!(!s.contains("foo\n"), "statement split: {s:?}");
+    }
+
+    #[test]
+    fn test_bare_identifier_elif_condition() {
+        let s = compress_source("#if A\na();\n#elif B\nb();\n#endif\n");
+        assert!(s.contains("#elif B\nb();"), "elif body split: {s:?}");
+    }
+
+    #[test]
+    fn test_elifdef_body_on_own_line() {
+        // `preproc_elifdef` has no `'\n'` token in the grammar, so the body
+        // separator has to come from the compressor.
+        let s = compress_source("#if A\na();\n#elifdef B\nb();\n#endif\n");
+        assert!(s.contains("#elifdef B\nb();"), "body not separated: {s:?}");
+    }
+
+    #[test]
+    fn test_elifndef_body_on_own_line() {
+        let s = compress_source("#if A\na();\n#elifndef B\nb();\n#endif\n");
+        assert!(s.contains("#elifndef B\nb();"), "body not separated: {s:?}");
+    }
+
+    // ── `#` and `##` inside directive arguments ────────────────────────
+
+    #[test]
+    fn test_stringize_in_replacement_list() {
+        // `#` here is the stringize operator, not the start of a directive.
+        let s = compress_source("#define STR(x) #x\n");
+        assert!(
+            s.starts_with("#define STR(x)"),
+            "macro header must stay on one line: {s:?}"
+        );
+        assert_eq!(
+            s.matches("#x").count(),
+            1,
+            "stringize operator must survive: {s:?}"
+        );
+        assert!(
+            !s.contains("\n#x"),
+            "replacement list was pushed onto its own line: {s:?}"
+        );
+    }
+
+    #[test]
+    fn test_stringize_object_like_macro() {
+        let s = compress_source("#define S #x\n");
+        assert!(s.contains("#define S #x"), "stringize broken: {s:?}");
+    }
+
+    #[test]
+    fn test_stringize_inside_conditional() {
+        let s = compress_source("#ifdef A\n#define STR(x) #x\n#endif\n");
+        assert!(
+            s.contains("#define STR(x)#x"),
+            "macro header must stay on one line: {s:?}"
+        );
+    }
+
+    #[test]
+    fn test_stringize_not_at_argument_start() {
+        let s = compress_source("#define D(x) foo(#x, x)\n");
+        assert!(s.contains("foo(#x, x)"), "stringize broken: {s:?}");
+    }
+
+    #[test]
+    fn test_token_paste_preserved() {
+        let s = compress_source("#define CAT(a, b) a ## b\n");
+        assert!(
+            s.contains("a ## b") || s.contains("a##b"),
+            "token paste broken: {s:?}"
+        );
+    }
+
+    #[test]
+    fn test_no_blank_line_between_directives() {
+        let s = compress_source("#ifdef A\n#define X 1\n#else\n#define X 2\n#endif\n");
+        assert!(
+            !s.contains("\n\n"),
+            "stray blank line between directives: {s:?}"
         );
     }
 }

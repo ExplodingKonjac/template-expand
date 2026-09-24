@@ -32,6 +32,7 @@ enum PreprocDirective {
     Ifndef(Subject),
     Elif(Subject),
     Elifdef(Subject),
+    Elifndef(Subject),
     Else,
 }
 
@@ -66,6 +67,49 @@ fn extract_subject(node: &tree_sitter::Node, source: &str) -> Subject {
         }
     }
     Subject::new()
+}
+
+/// The keyword token that opens a conditional directive (`#ifdef`, `#ifndef`,
+/// `#elifdef`, `#elifndef`), with all whitespace folded out.
+///
+/// tree-sitter aliases `#ifdef` and `#ifndef` onto the *same* `preproc_ifdef`
+/// node kind (and `#elifdef`/`#elifndef` onto `preproc_elifdef`), so the variant
+/// has to be recovered from the leading token. Without this, `#ifdef X` and
+/// `#ifndef X` would collapse into one preprocessing context and the second
+/// branch would silently lose its includes.
+fn conditional_keyword(node: &tree_sitter::Node, source: &str) -> Option<String> {
+    let keyword = node.child(0)?;
+    if keyword.child_count() != 0 {
+        return None;
+    }
+    let text = keyword.utf8_text(source.as_bytes()).ok()?;
+    Some(text.split_whitespace().collect())
+}
+
+/// Whether a `preproc_call` node is a `#pragma once`.
+///
+/// Matched structurally (`#pragma` + `once`) instead of comparing the node's
+/// whole text, so that `#pragma once // comment`, `#pragma\tonce` and
+/// `#  pragma  once` are all recognised — a text comparison misses all three.
+fn is_pragma_once(node: &tree_sitter::Node, source: &str) -> bool {
+    let (Some(directive), Some(argument)) = (
+        node.child_by_field_name("directive"),
+        node.child_by_field_name("argument"),
+    ) else {
+        return false;
+    };
+
+    let (Ok(directive), Ok(argument)) = (
+        directive.utf8_text(source.as_bytes()),
+        argument.utf8_text(source.as_bytes()),
+    ) else {
+        return false;
+    };
+
+    // A trailing comment lives inside the argument token, so only its first
+    // token is significant.
+    directive.split_whitespace().collect::<String>() == "#pragma"
+        && argument.split_whitespace().next() == Some("once")
 }
 
 /// Collect all non-empty, non-`#` leaf token texts from a subtree.
@@ -220,7 +264,7 @@ fn expand_recursive(
                         if !state.completed.contains(&key) {
                             if let Some(cs) = cs.as_mut() {
                                 if let Ok(text) = node.utf8_text(source.as_bytes()) {
-                                    cs.emit_token(text, false);
+                                    cs.emit_directive(text);
                                 }
                             } else {
                                 output.push_str(&source[node_start..node_end]);
@@ -241,12 +285,15 @@ fn expand_recursive(
 
             // ── #pragma once — strip entirely ─────────────────────────
             "preproc_call" => {
-                if node
-                    .utf8_text(source.as_bytes())
-                    .is_ok_and(|t| t.trim() == "#pragma once")
-                {
+                if is_pragma_once(&node, source) {
                     skip_children = true;
-                    if !compress && node_end > byte_pos {
+                    if !compress {
+                        // Flush whatever precedes the directive before jumping
+                        // past it — otherwise everything between the previous
+                        // stripped directive and this one is silently dropped.
+                        if node_start > byte_pos {
+                            output.push_str(&source[byte_pos..node_start]);
+                        }
                         byte_pos = node_end;
                     }
                 }
@@ -256,12 +303,19 @@ fn expand_recursive(
             }
 
             // ── Compound conditional directives ───────────────────────
+            //
+            // There is no `preproc_ifndef` node kind: tree-sitter reports both
+            // `#ifdef` and `#ifndef` as `preproc_ifdef`, so the variant has to
+            // come from the keyword token.
             "preproc_ifdef" => {
-                cp.push(PreprocDirective::Ifdef(extract_subject(&node, source)));
-                saved_depths.push(cp.len());
-            }
-            "preproc_ifndef" => {
-                cp.push(PreprocDirective::Ifndef(extract_subject(&node, source)));
+                let subject = extract_subject(&node, source);
+                let directive = if conditional_keyword(&node, source).as_deref() == Some("#ifndef")
+                {
+                    PreprocDirective::Ifndef(subject)
+                } else {
+                    PreprocDirective::Ifdef(subject)
+                };
+                cp.push(directive);
                 saved_depths.push(cp.len());
             }
             "preproc_if" => {
@@ -277,22 +331,29 @@ fn expand_recursive(
                 cp.push(PreprocDirective::Elif(extract_subject(&node, source)));
             }
             "preproc_elifdef" => {
-                cp.push(PreprocDirective::Elifdef(extract_subject(&node, source)));
+                let subject = extract_subject(&node, source);
+                let directive =
+                    if conditional_keyword(&node, source).as_deref() == Some("#elifndef") {
+                        PreprocDirective::Elifndef(subject)
+                    } else {
+                        PreprocDirective::Elifdef(subject)
+                    };
+                cp.push(directive);
             }
 
             // ── Everything else (leaf → emit text) ────────────────────
+            //
+            // Only the compressed path emits leaves individually. The
+            // uncompressed path instead splices the source around the ranges it
+            // drops: `byte_pos` is advanced past a stripped directive and
+            // everything else is appended verbatim, either by the gap flush in
+            // the arms above or by the final flush at the end of the walk.
             _ => {
                 if node.child_count() == 0
+                    && node.kind() != "comment"
                     && let Some(ref mut cs) = cs
                 {
-                    if node.kind() != "comment" {
-                        compressor::emit_leaf_token(cs, &node, &cursor, source);
-                    }
-                    if node_start > byte_pos {
-                        output.push_str(&source[byte_pos..node_start]);
-                    }
-                    output.push_str(&source[node_start..node_end]);
-                    byte_pos = node_end;
+                    compressor::emit_leaf_token(cs, &node, &cursor, source);
                 }
             }
         }
@@ -304,9 +365,9 @@ fn expand_recursive(
             {
                 cs.enter_preproc_directive();
                 if compressor::is_compound_directive(node.kind()) {
-                    cs.enter_compound_directive(node.kind());
+                    cs.enter_compound_directive();
                 } else {
-                    cs.enter_preproc_child(node.kind());
+                    cs.enter_preproc_child();
                 }
             }
             continue;
@@ -316,7 +377,7 @@ fn expand_recursive(
         loop {
             if cursor.goto_next_sibling() {
                 if let Some(ref mut cs) = cs {
-                    cs.on_next_sibling(&cursor.node(), source);
+                    cs.on_next_sibling(&cursor, source);
                 }
                 break;
             }

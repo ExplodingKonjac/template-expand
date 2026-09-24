@@ -94,3 +94,46 @@ fn ifdef_different_identifiers_not_equivalent() {
         "#ifdef FOO vs #ifdef BAR must be different contexts"
     );
 }
+
+/// `#ifdef` and `#ifndef` share a tree-sitter node kind, so the variant has to
+/// be read off the keyword token. Treating them as one context drops the
+/// contents of the second branch.
+#[test]
+fn ifdef_and_ifndef_are_different_contexts() {
+    let resolver = FixtureResolver::new([("u.h", "int u;\n")]);
+    let src = "#ifdef FOO\n#include \"u.h\"\n#endif\n#ifndef FOO\n#include \"u.h\"\n#endif\n";
+    let result = expand_default("main.cpp", src, &resolver).unwrap();
+
+    assert_eq!(
+        result.matches("int u;").count(),
+        2,
+        "#ifdef FOO and #ifndef FOO are mutually exclusive, so both branches need u.h"
+    );
+}
+
+#[test]
+fn include_guard_then_opposite_test_keeps_both() {
+    let resolver = FixtureResolver::new([("a.h", "int a;\n")]);
+    let src = "#ifndef H\n#include \"a.h\"\n#endif\n#ifdef H\n#include \"a.h\"\n#endif\n";
+    let result = expand_default("main.cpp", src, &resolver).unwrap();
+
+    assert_eq!(
+        result.matches("int a;").count(),
+        2,
+        "#ifndef H and #ifdef H must be different contexts: {result}"
+    );
+}
+
+#[test]
+fn elifdef_and_elifndef_are_different_contexts() {
+    let resolver = FixtureResolver::new([("u.h", "int u;\n")]);
+    let src =
+        "#if A\nint a;\n#elifdef FOO\n#include \"u.h\"\n#elifndef FOO\n#include \"u.h\"\n#endif\n";
+    let result = expand_default("main.cpp", src, &resolver).unwrap();
+
+    assert_eq!(
+        result.matches("int u;").count(),
+        2,
+        "#elifdef FOO and #elifndef FOO are mutually exclusive alternatives"
+    );
+}
