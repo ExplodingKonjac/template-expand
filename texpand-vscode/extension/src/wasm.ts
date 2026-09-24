@@ -155,7 +155,12 @@ export async function expandWithProcess(
         env: {
             TEXPAND_ENTRY_PATH: wasiEntryPath,
             TEXPAND_COMPRESS: opts.compress ? 'true' : 'false',
-            TEXPAND_INCLUDE_PATHS: wasiIncludePaths.join(','),
+            // Join on newline, not comma: a Windows include path may itself
+            // contain a comma (e.g. `C:\Users\Foo,Bar\lib`), and a comma
+            // delimiter would silently split it into two broken paths. Newlines
+            // are effectively impossible in a legitimate path. Keep this in sync
+            // with `main.rs`, which splits on `'\n'`.
+            TEXPAND_INCLUDE_PATHS: wasiIncludePaths.join('\n'),
         },
         stdio: {
             out: { kind: 'pipeOut' },
