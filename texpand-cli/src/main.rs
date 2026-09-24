@@ -122,11 +122,15 @@ fn main() -> Result<()> {
 
     let config = config::TexpandConfig::load(args.config.as_deref())?;
 
-    let cli_include_paths: Vec<PathBuf> = if args.include.is_empty() {
-        config.include_paths.iter().map(PathBuf::from).collect()
+    let raw_include_paths: &[String] = if args.include.is_empty() {
+        &config.include_paths
     } else {
-        args.include.iter().map(PathBuf::from).collect()
+        &args.include
     };
+    let cli_include_paths: Vec<PathBuf> = raw_include_paths
+        .iter()
+        .map(|p| config::expand_tilde(p))
+        .collect();
 
     let compress = if args.compress {
         true
