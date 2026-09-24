@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::Serialize;
 use texpand_core::expander::{ExpandOptions, expand};
-use texpand_core::resolver::FileResolver;
+use texpand_core::resolver::{FileResolver, normalize_path};
 
 // ── File resolver (uses std::fs via WASI) ─────────────────────────────────────
 
@@ -22,18 +22,23 @@ impl FileResolver for WasiFsResolver {
         let path = Path::new(include_path);
 
         if path.is_absolute() {
-            return Ok(path.into());
+            return Ok(normalize_path(path));
         }
 
+        // Fold `.`/`..` out *before* probing. The WASI filesystem is a virtual
+        // one and a `..` component may not resolve there at all, so asking it
+        // about `src/../lib/util.h` can report a file as missing even though
+        // `lib/util.h` is right there. Normalising first means only clean paths
+        // ever reach the filesystem.
         if let Some(parent) = Path::new(includer_path).parent() {
-            let candidate = parent.join(path);
+            let candidate = normalize_path(&parent.join(path));
             if candidate.exists() {
                 return Ok(candidate);
             }
         }
 
         for prefix in &self.include_paths {
-            let candidate = Path::new(prefix).join(path);
+            let candidate = normalize_path(&Path::new(prefix).join(path));
             if candidate.exists() {
                 return Ok(candidate);
             }

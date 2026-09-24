@@ -6,7 +6,7 @@ use std::{
 use crate::{
     compressor::{self, CompressorState},
     parser::{Include, classify_include, parse_source},
-    resolver::FileResolver,
+    resolver::{FileResolver, normalize_path},
 };
 
 use anyhow::{Result, bail};
@@ -241,7 +241,14 @@ fn expand_recursive(
                 let ctx = PreprocContext(cp.clone());
                 match classify_include(&node, source) {
                     Some(Include::Local(inc_path)) => {
-                        let inc_path = state.resolver.resolve(path, inc_path)?;
+                        // Normalise before the path is used for anything: the
+                        // dedup key below, the cycle-detection set, the parse
+                        // cache, and the `includer_path` handed to recursive
+                        // calls all compare paths by value, and `PathBuf`
+                        // equality keeps `..`. A frontend that can only join
+                        // lexically would otherwise treat two spellings of one
+                        // header as two different files.
+                        let inc_path = normalize_path(&state.resolver.resolve(path, inc_path)?);
                         let key = (inc_path.clone(), ctx.clone());
                         if !state.completed.contains(&key) {
                             let content = state.resolver.read_content(&inc_path)?;
