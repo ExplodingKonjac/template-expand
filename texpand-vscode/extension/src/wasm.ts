@@ -27,17 +27,101 @@ export interface ExpandOptions {
     includePaths: string[];
 }
 
-/// Convert a host path to a WASI path under `/workspace`.
-/// Relative paths are first resolved against the workspace root.
-function toWasiPath(hostPath: string, workspaceRoot: string): string {
-    const absPath = path.isAbsolute(hostPath)
-        ? hostPath
-        : path.resolve(workspaceRoot, hostPath);
-    const rel = path.relative(workspaceRoot, absPath);
-    if (!rel.startsWith('..') && !path.isAbsolute(rel)) {
-        return path.posix.join('/workspace', rel);
+/// The WASI mount point reserved for host roots outside the workspace folder.
+const EXTERNAL_MOUNT_ROOT = '/texpand-external';
+
+/// Split a platform-separated path into its segments.
+///
+/// `path.relative` is platform-separated — on Windows `rel` is `src\main.cpp` —
+/// and `path.posix.join` treats a backslash as an ordinary character, which
+/// produced a single WASI component named `src\main.cpp`. That path's POSIX
+/// parent is `/workspace`, not `/workspace/src`, so every include resolved
+/// relative to the includer's directory looked one level too high.
+function posixSegments(rel: string): string[] {
+    return rel.split(/[\\/]+/).filter((segment) => segment.length > 0);
+}
+
+/// Maps host paths into the WASI file system, registering a mount point for
+/// every host root that the built-in `/workspace` mount cannot reach.
+///
+/// The workspace folder is already mounted at `/workspace`, but an include path
+/// configured as `../shared`, or an entry file outside the workspace folder,
+/// lives somewhere else. Handing the WASI process such a host path (on Windows
+/// `D:\shared`) means nothing inside WASI, and the directory was never mounted —
+/// so those paths never resolved at all.
+export class WasiPaths {
+    private readonly mounts: { kind: 'vscodeFileSystem'; uri: vscode.Uri; mountPoint: string }[] = [];
+    private readonly assigned = new Map<string, string>();
+    private nextMountIndex = 0;
+
+    constructor(private readonly workspaceRoot: string) {}
+
+    /// The mount points to hand to `createProcess`, beyond `workspaceFolder`.
+    get extraMountPoints() {
+        return this.mounts;
     }
-    return absPath;
+
+    /// A source file's WASI path.
+    toWasiFile(hostPath: string): string {
+        const absPath = this.absolute(hostPath);
+        const relative = this.relativeToWorkspace(absPath);
+        if (relative !== undefined) {
+            return path.posix.join('/workspace', ...posixSegments(relative));
+        }
+        return path.posix.join(this.mountFor(path.dirname(absPath)), path.basename(absPath));
+    }
+
+    /// A directory's WASI path, used for the include search paths.
+    toWasiDirectory(hostPath: string): string {
+        const absPath = this.absolute(hostPath);
+        const relative = this.relativeToWorkspace(absPath);
+        if (relative !== undefined) {
+            return path.posix.join('/workspace', ...posixSegments(relative));
+        }
+        return this.mountFor(absPath);
+    }
+
+    private absolute(hostPath: string): string {
+        return path.isAbsolute(hostPath) ? hostPath : path.resolve(this.workspaceRoot, hostPath);
+    }
+
+    /// The path relative to the workspace root, or `undefined` when the path is
+    /// not inside the workspace and therefore cannot use the `/workspace` mount.
+    private relativeToWorkspace(absPath: string): string | undefined {
+        const relative = path.relative(this.workspaceRoot, absPath);
+        if (relative.startsWith('..') || path.isAbsolute(relative)) {
+            return undefined;
+        }
+        return relative;
+    }
+
+    /// A stable WASI mount point for a host directory outside the workspace.
+    ///
+    /// The assignment is remembered so one directory always maps to one mount
+    /// point: the core dedups expanded files by path, and two mount points for
+    /// the same directory would make it expand the same header twice.
+    private mountFor(hostDirectory: string): string {
+        const absPath = path.resolve(hostDirectory);
+        const assigned = this.assigned.get(absPath);
+        if (assigned !== undefined) {
+            return assigned;
+        }
+
+        const mountPoint = `${EXTERNAL_MOUNT_ROOT}/${this.nextMountIndex++}`;
+        this.assigned.set(absPath, mountPoint);
+
+        // Only mount a directory that exists — `createProcess` should not be
+        // handed a root that cannot be resolved. A missing directory then
+        // surfaces as the core's own "file not found" error instead.
+        if (fs.existsSync(absPath)) {
+            this.mounts.push({
+                kind: 'vscodeFileSystem',
+                uri: vscode.Uri.file(absPath),
+                mountPoint,
+            });
+        }
+        return mountPoint;
+    }
 }
 
 export async function expandWithProcess(
@@ -50,28 +134,21 @@ export async function expandWithProcess(
     const module = await getModule(api, context);
 
     const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '/';
-    const wasiEntryPath = toWasiPath(entryPath, workspaceRoot);
-    const wasiIncludePaths = opts.includePaths.map((p) => toWasiPath(p, workspaceRoot));
+    const wasiPaths = new WasiPaths(workspaceRoot);
+    const wasiEntryPath = wasiPaths.toWasiFile(entryPath);
+    const wasiIncludePaths = opts.includePaths.map((p) => wasiPaths.toWasiDirectory(p));
+    const extraMountPoints = wasiPaths.extraMountPoints;
 
     console.log('[texpand] workspaceRoot:', workspaceRoot);
     console.log('[texpand] host entryPath:', entryPath);
     console.log('[texpand] wasi entryPath:', wasiEntryPath);
     console.log('[texpand] includePaths:', wasiIncludePaths);
     console.log('[texpand] compress:', opts.compress);
-
-    // Mount absolute include paths so the WASI process can access them.
-    const extraMountPoints: { kind: 'vscodeFileSystem'; uri: vscode.Uri; mountPoint: string }[] = [];
-    for (const p of opts.includePaths) {
-        if (path.isAbsolute(p) && fs.existsSync(p)) {
-            extraMountPoints.push({
-                kind: 'vscodeFileSystem',
-                uri: vscode.Uri.file(p),
-                mountPoint: p,
-            });
-        }
-    }
     if (extraMountPoints.length > 0) {
-        console.log('[texpand] extra mount points:', extraMountPoints.map(m => m.mountPoint));
+        console.log(
+            '[texpand] extra mount points:',
+            extraMountPoints.map((m) => `${m.mountPoint} <- ${m.uri.fsPath}`),
+        );
     }
 
     const proc = await api.createProcess('texpand', module, {
