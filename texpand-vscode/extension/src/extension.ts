@@ -142,7 +142,9 @@ async function showConfigQuickPick(): Promise<void> {
         placeHolder: vscode.l10n.t('Select a Texpand setting to change'),
     });
 
-    if (!pick) return;
+    if (!pick) {
+        return;
+    }
 
     const target = vscode.ConfigurationTarget.Global;
 
