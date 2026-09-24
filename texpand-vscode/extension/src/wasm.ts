@@ -35,7 +35,15 @@ function toWasiPath(hostPath: string, workspaceRoot: string): string {
         : path.resolve(workspaceRoot, hostPath);
     const rel = path.relative(workspaceRoot, absPath);
     if (!rel.startsWith('..') && !path.isAbsolute(rel)) {
-        return path.posix.join('/workspace', rel);
+        // `path.relative` is platform-separated, so on Windows `rel` is
+        // `src\main.cpp`. `path.posix.join` treats the backslash as an ordinary
+        // character, which produced a single WASI component named
+        // `src\main.cpp` — a path whose POSIX parent is `/workspace`, not
+        // `/workspace/src`. Every include resolved relative to the includer's
+        // directory then looked in the wrong place. Reduce to path segments
+        // before rejoining so both separators become `/`.
+        const segments = rel.split(/[\\/]+/).filter((s) => s.length > 0);
+        return path.posix.join('/workspace', ...segments);
     }
     return absPath;
 }
