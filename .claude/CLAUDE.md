@@ -67,7 +67,7 @@ The central processing engine. **Must never call `std::fs`/`std::io` directly** 
 - `texpand-core` must stay I/O-free — no `std::fs`, no `std::io`. All data comes through `FileResolver`.
 - Clippy must pass with `-D warnings`.
 - Rust edition 2024; let-chains style preferred.
-- The `graph.rs` module described in ARCHITECTURE.md was inlined into `expander.rs` — the dependency graph and cycle detection live there now.
+- The dependency graph and cycle detection live in `expander.rs` — there is no separate `graph.rs` module. Cycle detection uses `ExpandState.expanding` (the files currently on the recursion stack) together with `ExpandState.guarded` (files whose top level carries a `#pragma once`, or an `#ifndef`/`#define` include guard): re-entering a guarded file is treated as a no-op — which is what the preprocessor does — instead of being reported as a cycle. Include dedup uses `ExpandState.completed`, keyed by `(file path, PreprocContext)` — the stack of enclosing `#if`/`#ifdef`/`#ifndef` directives. That key tracks only the *structure* of the conditional directives, not `#define`/`#undef` state.
 
 ## Localization
 

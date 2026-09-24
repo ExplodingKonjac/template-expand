@@ -6,7 +6,7 @@ use std::{
 use crate::{
     compressor::{self, CompressorState},
     parser::{Include, classify_include, parse_source},
-    resolver::FileResolver,
+    resolver::{FileResolver, normalize_path},
 };
 
 use anyhow::{Result, bail};
@@ -32,11 +32,21 @@ enum PreprocDirective {
     Ifndef(Subject),
     Elif(Subject),
     Elifdef(Subject),
+    Elifndef(Subject),
     Else,
 }
 
 /// The current preprocessing context at some point in the source — a stack of
 /// enclosing conditional directives.
+///
+/// Together with the file path this forms the dedup key for completed
+/// expansions (see `ExpandState::completed`). The context deliberately tracks
+/// *only* the conditional-directive structure — it does not observe
+/// `#define`/`#undef`. Two `#ifdef FOO` regions are therefore treated as one
+/// context even when a `#undef FOO` followed by a re-`#define FOO` between
+/// them changes the macro's meaning. That is an accepted trade-off: tracking
+/// macro state would make the key unbounded, and the common same-context case
+/// still dedups correctly.
 #[derive(Debug, Clone, Hash, PartialEq, Eq, Default)]
 struct PreprocContext(Vec<PreprocDirective>);
 
@@ -68,6 +78,49 @@ fn extract_subject(node: &tree_sitter::Node, source: &str) -> Subject {
     Subject::new()
 }
 
+/// The keyword token that opens a conditional directive (`#ifdef`, `#ifndef`,
+/// `#elifdef`, `#elifndef`), with all whitespace folded out.
+///
+/// tree-sitter aliases `#ifdef` and `#ifndef` onto the *same* `preproc_ifdef`
+/// node kind (and `#elifdef`/`#elifndef` onto `preproc_elifdef`), so the variant
+/// has to be recovered from the leading token. Without this, `#ifdef X` and
+/// `#ifndef X` would collapse into one preprocessing context and the second
+/// branch would silently lose its includes.
+fn conditional_keyword(node: &tree_sitter::Node, source: &str) -> Option<String> {
+    let keyword = node.child(0)?;
+    if keyword.child_count() != 0 {
+        return None;
+    }
+    let text = keyword.utf8_text(source.as_bytes()).ok()?;
+    Some(text.split_whitespace().collect())
+}
+
+/// Whether a `preproc_call` node is a `#pragma once`.
+///
+/// Matched structurally (`#pragma` + `once`) instead of comparing the node's
+/// whole text, so that `#pragma once // comment`, `#pragma\tonce` and
+/// `#  pragma  once` are all recognised — a text comparison misses all three.
+fn is_pragma_once(node: &tree_sitter::Node, source: &str) -> bool {
+    let (Some(directive), Some(argument)) = (
+        node.child_by_field_name("directive"),
+        node.child_by_field_name("argument"),
+    ) else {
+        return false;
+    };
+
+    let (Ok(directive), Ok(argument)) = (
+        directive.utf8_text(source.as_bytes()),
+        argument.utf8_text(source.as_bytes()),
+    ) else {
+        return false;
+    };
+
+    // A trailing comment lives inside the argument token, so only its first
+    // token is significant.
+    directive.split_whitespace().collect::<String>() == "#pragma"
+        && argument.split_whitespace().next() == Some("once")
+}
+
 /// Collect all non-empty, non-`#` leaf token texts from a subtree.
 fn collect_leaf_tokens(node: &tree_sitter::Node, source: &str, tokens: &mut Subject) {
     if node.child_count() == 0 {
@@ -93,13 +146,78 @@ fn collect_leaf_tokens(node: &tree_sitter::Node, source: &str, tokens: &mut Subj
     }
 }
 
+/// Whether a file is protected against double inclusion by an idempotence
+/// guard — either a top-level `#pragma once`, or a leading top-level `#ifndef`
+/// whose body starts with a `#define` (the classic include-guard idiom).
+///
+/// Guarded files are safe to include twice: the guard makes the second
+/// inclusion expand to nothing, so re-entering one while it is already on the
+/// recursion stack is a no-op, not a cycle.
+fn has_include_guard(tree: &tree_sitter::Tree, source: &str) -> bool {
+    let root = tree.root_node();
+    let mut cursor = root.walk();
+
+    // `#pragma once` guards the whole file wherever it appears at top level.
+    // For the classic guard only the *first* top-level directive matters.
+    let mut first_directive: Option<tree_sitter::Node> = None;
+
+    for child in root.children(&mut cursor) {
+        let kind = child.kind();
+        if kind == "preproc_call" && is_pragma_once(&child, source) {
+            return true;
+        }
+        if compressor::is_preproc_directive(kind) && first_directive.is_none() {
+            first_directive = Some(child);
+        }
+    }
+
+    if let Some(first) = first_directive
+        && first.kind() == "preproc_ifdef"
+        && conditional_keyword(&first, source).as_deref() == Some("#ifndef")
+    {
+        return ifndef_body_starts_with_define(&first);
+    }
+    false
+}
+
+/// Whether the body of a `#ifndef` directive starts with a `#define` — the
+/// classic include-guard idiom.
+///
+/// tree-sitter nests the whole guarded body (the `#define`, the contents and
+/// the closing `#endif`) *inside* the `preproc_ifdef` node, so the `#define` is
+/// not a top-level sibling; it is recovered here as the first body item.
+fn ifndef_body_starts_with_define(guard: &tree_sitter::Node) -> bool {
+    let mut cursor = guard.walk();
+    let children: Vec<tree_sitter::Node> = guard.children(&mut cursor).collect();
+
+    // children[0] is the `#ifndef` keyword and children[1] the macro name
+    // (`identifier`); the body starts at index 2. Skip any leading comments.
+    for child in children.iter().skip(2) {
+        match child.kind() {
+            "comment" => continue,
+            "preproc_def" => return true,
+            _ => return false,
+        }
+    }
+    false
+}
+
 // ── ExpandState ─────────────────────────────────────────────────────────────
 
 struct ExpandState<'a> {
     /// Files that have been fully expanded in a given context.
+    ///
+    /// The key is `(path, PreprocContext)`, where the context covers only the
+    /// conditional-directive stack (see [`PreprocContext`]) — macro state from
+    /// `#define`/`#undef` is deliberately not part of the key.
     completed: HashSet<(PathBuf, PreprocContext)>,
     /// Files currently on the recursion stack (for cycle detection).
     expanding: HashSet<PathBuf>,
+    /// Files protected against double inclusion by an idempotence guard
+    /// (`#pragma once`, or a leading `#ifndef`/`#define` pair). Re-entering one
+    /// of these while it is already on the recursion stack is a no-op rather
+    /// than a cycle error.
+    guarded: HashSet<PathBuf>,
     /// Parsed tree-sitter trees cached by file path.
     tree_cache: HashMap<PathBuf, tree_sitter::Tree>,
     resolver: &'a dyn FileResolver,
@@ -110,6 +228,7 @@ impl<'a> ExpandState<'a> {
         Self {
             completed: HashSet::new(),
             expanding: HashSet::new(),
+            guarded: HashSet::new(),
             tree_cache: HashMap::new(),
             resolver,
         }
@@ -139,8 +258,29 @@ fn expand_recursive(
     state: &mut ExpandState,
     compress: bool,
 ) -> Result<String> {
+    // AST cache: avoid re-parsing the same file more than once. The tree is
+    // needed *before* cycle detection, because deciding whether a file carries
+    // an idempotence guard requires the AST.
+    let tree = if let Some(cached) = state.tree_cache.get(path) {
+        cached.clone()
+    } else {
+        let tree = parse_source(source)?;
+        state.tree_cache.insert(path.to_owned(), tree.clone());
+        tree
+    };
+
+    // Determine idempotence protection (`#pragma once` / include guard).
+    let is_guarded = has_include_guard(&tree, source);
+
     // Cycle detection
     if !state.expanding.insert(path.to_owned()) {
+        // A guarded file re-entered while already on the stack is a no-op: the
+        // guard guarantees the second inclusion expands to nothing, so skipping
+        // it matches the preprocessor's behaviour. A real (unguarded) cycle is
+        // still an error.
+        if state.guarded.contains(path) {
+            return Ok(String::new());
+        }
         let mut cycle_participants: Vec<_> = state.expanding.iter().cloned().collect();
         cycle_participants.push(path.to_owned());
         bail!(
@@ -153,14 +293,10 @@ fn expand_recursive(
         );
     }
 
-    // AST cache: avoid re-parsing the same file more than once
-    let tree = if let Some(cached) = state.tree_cache.get(path) {
-        cached.clone()
-    } else {
-        let tree = parse_source(source)?;
-        state.tree_cache.insert(path.to_owned(), tree.clone());
-        tree
-    };
+    if is_guarded {
+        state.guarded.insert(path.to_owned());
+    }
+
     let mut output = String::with_capacity(source.len());
     let mut byte_pos = 0;
     let mut cs = compress.then(|| CompressorState::new(source.len() / 2));
@@ -197,7 +333,14 @@ fn expand_recursive(
                 let ctx = PreprocContext(cp.clone());
                 match classify_include(&node, source) {
                     Some(Include::Local(inc_path)) => {
-                        let inc_path = state.resolver.resolve(path, inc_path)?;
+                        // Normalise before the path is used for anything: the
+                        // dedup key below, the cycle-detection set, the parse
+                        // cache, and the `includer_path` handed to recursive
+                        // calls all compare paths by value, and `PathBuf`
+                        // equality keeps `..`. A frontend that can only join
+                        // lexically would otherwise treat two spellings of one
+                        // header as two different files.
+                        let inc_path = normalize_path(&state.resolver.resolve(path, inc_path)?);
                         let key = (inc_path.clone(), ctx.clone());
                         if !state.completed.contains(&key) {
                             let content = state.resolver.read_content(&inc_path)?;
@@ -220,7 +363,7 @@ fn expand_recursive(
                         if !state.completed.contains(&key) {
                             if let Some(cs) = cs.as_mut() {
                                 if let Ok(text) = node.utf8_text(source.as_bytes()) {
-                                    cs.emit_token(text, false);
+                                    cs.emit_directive(text);
                                 }
                             } else {
                                 output.push_str(&source[node_start..node_end]);
@@ -228,7 +371,19 @@ fn expand_recursive(
                             state.completed.insert(key);
                         }
                     }
-                    None => {}
+                    None => {
+                        // A non-string include (`#include MACRO`,
+                        // `#include STR(HEADER)`, …) is left to the user's own
+                        // preprocessing. Keep the line verbatim — like a system
+                        // include — instead of silently dropping it.
+                        if let Some(cs) = cs.as_mut() {
+                            if let Ok(text) = node.utf8_text(source.as_bytes()) {
+                                cs.emit_directive(text);
+                            }
+                        } else {
+                            output.push_str(&source[node_start..node_end]);
+                        }
+                    }
                 }
 
                 // Advance past the include line — only needed in uncompressed
@@ -241,12 +396,15 @@ fn expand_recursive(
 
             // ── #pragma once — strip entirely ─────────────────────────
             "preproc_call" => {
-                if node
-                    .utf8_text(source.as_bytes())
-                    .is_ok_and(|t| t.trim() == "#pragma once")
-                {
+                if is_pragma_once(&node, source) {
                     skip_children = true;
-                    if !compress && node_end > byte_pos {
+                    if !compress {
+                        // Flush whatever precedes the directive before jumping
+                        // past it — otherwise everything between the previous
+                        // stripped directive and this one is silently dropped.
+                        if node_start > byte_pos {
+                            output.push_str(&source[byte_pos..node_start]);
+                        }
                         byte_pos = node_end;
                     }
                 }
@@ -256,12 +414,19 @@ fn expand_recursive(
             }
 
             // ── Compound conditional directives ───────────────────────
+            //
+            // There is no `preproc_ifndef` node kind: tree-sitter reports both
+            // `#ifdef` and `#ifndef` as `preproc_ifdef`, so the variant has to
+            // come from the keyword token.
             "preproc_ifdef" => {
-                cp.push(PreprocDirective::Ifdef(extract_subject(&node, source)));
-                saved_depths.push(cp.len());
-            }
-            "preproc_ifndef" => {
-                cp.push(PreprocDirective::Ifndef(extract_subject(&node, source)));
+                let subject = extract_subject(&node, source);
+                let directive = if conditional_keyword(&node, source).as_deref() == Some("#ifndef")
+                {
+                    PreprocDirective::Ifndef(subject)
+                } else {
+                    PreprocDirective::Ifdef(subject)
+                };
+                cp.push(directive);
                 saved_depths.push(cp.len());
             }
             "preproc_if" => {
@@ -277,22 +442,29 @@ fn expand_recursive(
                 cp.push(PreprocDirective::Elif(extract_subject(&node, source)));
             }
             "preproc_elifdef" => {
-                cp.push(PreprocDirective::Elifdef(extract_subject(&node, source)));
+                let subject = extract_subject(&node, source);
+                let directive =
+                    if conditional_keyword(&node, source).as_deref() == Some("#elifndef") {
+                        PreprocDirective::Elifndef(subject)
+                    } else {
+                        PreprocDirective::Elifdef(subject)
+                    };
+                cp.push(directive);
             }
 
             // ── Everything else (leaf → emit text) ────────────────────
+            //
+            // Only the compressed path emits leaves individually. The
+            // uncompressed path instead splices the source around the ranges it
+            // drops: `byte_pos` is advanced past a stripped directive and
+            // everything else is appended verbatim, either by the gap flush in
+            // the arms above or by the final flush at the end of the walk.
             _ => {
                 if node.child_count() == 0
+                    && node.kind() != "comment"
                     && let Some(ref mut cs) = cs
                 {
-                    if node.kind() != "comment" {
-                        compressor::emit_leaf_token(cs, &node, &cursor, source);
-                    }
-                    if node_start > byte_pos {
-                        output.push_str(&source[byte_pos..node_start]);
-                    }
-                    output.push_str(&source[node_start..node_end]);
-                    byte_pos = node_end;
+                    compressor::emit_leaf_token(cs, &node, &cursor, source);
                 }
             }
         }
@@ -304,9 +476,9 @@ fn expand_recursive(
             {
                 cs.enter_preproc_directive();
                 if compressor::is_compound_directive(node.kind()) {
-                    cs.enter_compound_directive(node.kind());
+                    cs.enter_compound_directive();
                 } else {
-                    cs.enter_preproc_child(node.kind());
+                    cs.enter_preproc_child();
                 }
             }
             continue;
@@ -316,7 +488,7 @@ fn expand_recursive(
         loop {
             if cursor.goto_next_sibling() {
                 if let Some(ref mut cs) = cs {
-                    cs.on_next_sibling(&cursor.node(), source);
+                    cs.on_next_sibling(&cursor, source);
                 }
                 break;
             }

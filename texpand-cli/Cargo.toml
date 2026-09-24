@@ -13,3 +13,6 @@ arboard = "3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = { version = "0", features = ["process"] }
+
+[dev-dependencies]
+assert_cmd = "2"

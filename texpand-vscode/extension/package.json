@@ -121,6 +121,7 @@
     "esbuild:base": "esbuild ./src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --sourcemap",
     "build:ext": "npm run esbuild:base -- --minify",
     "typecheck": "tsc --noEmit -p ./",
+    "lint": "eslint src",
     "watch": "npm run esbuild:base -- --watch=forever",
     "vscode:prepublish": "npm-run-all wasm:build build:ext",
     "package": "vsce package",
@@ -131,8 +132,10 @@
     "@types/vscode": "^1.85.0",
     "@vscode/l10n-dev": "^0.0.35",
     "esbuild": "^0.28.0",
+    "eslint": "^9.39.4",
     "npm-run-all2": "^8.0.4",
     "typescript": "^5.9.3",
+    "typescript-eslint": "^8.70.1",
     "wasm-opt": "^1.4.0"
   },
   "dependencies": {

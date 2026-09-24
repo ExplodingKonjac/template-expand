@@ -1,3 +1,22 @@
+# wasi-sdk toolchain for the `wasm32-wasip1` target used by the VSCode
+# extension. The hardcoded `/opt/wasi-sdk` paths below are the CI/Linux
+# location and `release.yml` relies on them, so leave the values unchanged.
+#
+# On a local machine where wasi-sdk is installed elsewhere (e.g. `~/wasi-sdk`),
+# override them via environment variables instead of editing this file —
+# cargo's `[env]` table does NOT override variables that are already set in the
+# environment. Export these pointing at your local wasi-sdk installation:
+#
+#   CC_wasm32_wasip1, CXX_wasm32_wasip1, AR_wasm32_wasip1,
+#   CFLAGS_wasm32_wasip1, CXXFLAGS_wasm32_wasip1
+#
+# For example (sh):
+#   export CC_wasm32_wasip1=$HOME/wasi-sdk/bin/clang
+#   export CXX_wasm32_wasip1=$HOME/wasi-sdk/bin/clang++
+#   export AR_wasm32_wasip1=$HOME/wasi-sdk/bin/llvm-ar
+#   export CFLAGS_wasm32_wasip1="--sysroot=$HOME/wasi-sdk/share/wasi-sysroot"
+#   export CXXFLAGS_wasm32_wasip1="--sysroot=$HOME/wasi-sdk/share/wasi-sysroot"
+
 [env]
 CC_wasm32_wasip1 = "/opt/wasi-sdk/bin/clang"
 CXX_wasm32_wasip1 = "/opt/wasi-sdk/bin/clang++"
