@@ -1,6 +1,6 @@
 [package]
 name = "texpand-cli"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2024"
 
 [dependencies]
@@ -13,3 +13,8 @@ arboard = "3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = { version = "0", features = ["process"] }
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"
+wait-timeout = "0.2"

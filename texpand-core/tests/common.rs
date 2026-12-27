@@ -5,6 +5,7 @@
 
 #![allow(dead_code)]
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -15,20 +16,29 @@ use texpand_core::resolver::FileResolver;
 /// Mock resolver backed by an in-memory file map.
 pub struct FixtureResolver {
     files: HashMap<String, String>,
+    reads: Cell<usize>,
 }
 
 impl FixtureResolver {
-    pub fn new(entries: impl IntoIterator<Item = (&'static str, &'static str)>) -> Self {
+    pub fn new(entries: impl IntoIterator<Item = (impl Into<String>, impl Into<String>)>) -> Self {
         let files = entries
             .into_iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .map(|(k, v)| (k.into(), v.into()))
             .collect();
-        Self { files }
+        Self {
+            files,
+            reads: Cell::new(0),
+        }
+    }
+
+    pub fn reads(&self) -> usize {
+        self.reads.get()
     }
 
     pub fn empty() -> Self {
         Self {
             files: HashMap::new(),
+            reads: Cell::new(0),
         }
     }
 }
@@ -41,6 +51,7 @@ impl FileResolver for FixtureResolver {
             .ok_or_else(|| anyhow::anyhow!("file not found: {path}"))
     }
     fn read_content(&self, path: &Path) -> Result<String> {
+        self.reads.set(self.reads.get() + 1);
         self.files
             .get(path.to_string_lossy().as_ref())
             .cloned()

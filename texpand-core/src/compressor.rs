@@ -1,285 +1,104 @@
-use tree_sitter::Tree;
+//! Minify ordinary preprocessing tokens. Directives retain their logical lines.
+use anyhow::Result;
 
-// ── CompressorState: reusable compression state machine ─────────────────────
+use crate::lexer::{Input, Span, ident, token_len};
 
-/// Reusable state machine for compressing C/C++ token output during a
-/// tree-sitter tree walk.
-pub struct CompressorState {
-    pub output: String,
-    prev_last: Option<char>,
-    compound_depth: usize,
-    body_nl_counter: Option<usize>,
+/// Compress a source file without resolving includes.
+pub fn compress(source: &str) -> Result<String> {
+    Ok(crate::parser::parse(source, crate::parser::Mode::CompressOnly)?.source)
 }
 
-impl CompressorState {
-    pub fn new(capacity: usize) -> Self {
-        Self {
-            output: String::with_capacity(capacity),
-            prev_last: None,
-            compound_depth: 0,
-            body_nl_counter: None,
+#[derive(Default)]
+pub(crate) struct Compressor<'a> {
+    prev: &'a str,
+    end: usize,
+    argument_depth: usize,
+    preserve_gaps: bool,
+    scratch: String,
+}
+
+impl<'a> Compressor<'a> {
+    pub fn directive(&mut self, out: &mut String) {
+        // Different arms may close a call at different points. Keep observable
+        // gaps if the syntax of the call crosses a preprocessing directive.
+        self.preserve_gaps |= self.argument_depth != 0;
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
         }
+        self.prev = "";
     }
 
-    /// Ensure the output ends with a newline (used when a skipped preproc
-    /// node would have triggered `enter_preproc_directive` in the compressor).
-    pub fn ensure_newline(&mut self) {
-        if !self.output.is_empty() && !self.output.ends_with('\n') {
-            self.output.push('\n');
-            self.prev_last = None;
-        }
-    }
-
-    /// Ensure the output ends with a space (used after `#define` macro
-    /// names to separate them from the replacement text).
-    pub fn ensure_trailing_space(&mut self) {
-        if self.prev_last != Some(' ') {
-            self.output.push(' ');
-            self.prev_last = Some(' ');
-        }
-    }
-
-    /// Emit a single token, applying identifier-spacing and `#`-newline rules.
-    ///
-    /// Set `skip_space_before` to `true` to suppress the identifier-space
-    /// insertion for the current token (used for `literal_suffix` inside a
-    /// `user_defined_literal` node, where `123_km` must remain `123_km`).
-    pub fn emit_token(&mut self, text: &str, skip_space_before: bool) {
-        if let Some(ch) = text.chars().next() {
-            // Any `#` leaf must sit on its own line.
-            if ch == '#' && !self.output.is_empty() && !self.output.ends_with('\n') {
-                self.output.push('\n');
-            }
-            if !skip_space_before
-                && let Some(prev) = self.prev_last
-                && is_ident_char(prev)
-                && is_ident_char(ch)
+    pub fn code(&mut self, input: &'a Input<'_>, tokens: &[Span], out: &mut String) {
+        for span in tokens {
+            let text = &input.text[span.clone()];
+            if !self.prev.is_empty()
+                && self.end < span.start
+                && (self.preserve_gaps
+                    || self.argument_depth > 0
+                    || needs_space(self.prev, text, &mut self.scratch))
             {
-                self.output.push(' ');
+                out.push(' ');
             }
-            self.output.push_str(text);
-            self.prev_last = text.chars().last();
-        }
-    }
 
-    /// Called before entering any preproc directive node.
-    pub fn enter_preproc_directive(&mut self) {
-        if !self.output.is_empty() && !self.output.ends_with('\n') {
-            self.output.push('\n');
-            self.prev_last = None;
-        }
-    }
-
-    /// Called when entering a compound preproc directive (#ifdef, #if).
-    pub fn enter_compound_directive(&mut self, kind: &str) {
-        self.compound_depth += 1;
-        self.body_nl_counter = Some(body_siblings_before_body(kind));
-    }
-
-    /// Called after `goto_next_sibling` inside a compound preproc to detect
-    /// when the walker reaches the body.
-    pub fn on_next_sibling(&mut self, node: &tree_sitter::Node, source: &str) {
-        if self.compound_depth > 0
-            && let Some(ref mut remaining) = self.body_nl_counter
-            && node.child_count() > 0
-        {
-            let t = node.utf8_text(source.as_bytes()).unwrap_or("");
-            if !t.starts_with('#') {
-                if *remaining == 0 && !self.output.ends_with('\n') {
-                    self.output.push('\n');
-                    self.prev_last = None;
-                }
-                if *remaining == 0 {
-                    self.body_nl_counter = None;
-                } else {
-                    *remaining = remaining.saturating_sub(1);
-                }
+            // Even an unknown function name can expand to a stringifying macro.
+            if text == "("
+                && (self.argument_depth > 0
+                    || self.prev.is_empty()
+                    || self.prev == ")"
+                    || self.prev.as_bytes().first().is_some_and(|&b| ident(b)))
+            {
+                self.argument_depth += 1;
+            } else if text == ")" {
+                self.argument_depth = self.argument_depth.saturating_sub(1);
             }
-        }
-    }
 
-    /// Called when exiting a preproc directive (via goto_parent).
-    pub fn exit_preproc_directive(&mut self, kind: &str) {
-        self.output.push('\n');
-        self.prev_last = None;
-        if is_compound_directive(kind) {
-            self.compound_depth = self.compound_depth.saturating_sub(1);
-        }
-        self.body_nl_counter = None;
-    }
-
-    /// Called after `enter_preproc_directive` for any preproc directive
-    /// that lives inside a compound block (including `#else`, `#elif`).
-    /// Sets up the body newline counter so `on_next_sibling` can insert
-    /// `\n` before the body.
-    pub fn enter_preproc_child(&mut self, kind: &str) {
-        if self.compound_depth > 0 {
-            self.body_nl_counter = Some(body_siblings_before_body(kind));
-        }
-    }
-
-    /// Consume and return the compressed output.
-    pub fn finish(self) -> String {
-        self.output
-    }
-}
-
-pub(crate) fn emit_leaf_token(
-    st: &mut CompressorState,
-    node: &tree_sitter::Node,
-    cursor: &tree_sitter::TreeCursor,
-    source: &str,
-) {
-    if node.kind() == "comment" {
-        return;
-    }
-
-    if let Ok(text) = node.utf8_text(source.as_bytes())
-        && !text.is_empty()
-    {
-        st.emit_token(text, node.kind() == "literal_suffix");
-
-        // `#define FOO …` needs a separating space after the macro name so
-        // object-like macros do not become function-like macros.
-        if cursor.field_name() == Some("name")
-            && let Some(parent) = node.parent()
-            && parent.kind() == "preproc_def"
-        {
-            st.ensure_trailing_space();
-        }
-    }
-}
-
-// ── Public API ──────────────────────────────────────────────────────────────
-
-/// Compress C/C++ source code while preserving semantic correctness.
-///
-/// Rules:
-/// - Discard comments (AST node kind `"comment"`).
-/// - Insert a space between two adjacent identifier-like tokens
-///   (last char and first char are both `[a-zA-Z0-9_]`).
-/// - Concatenate symbols directly without added spaces.
-/// - Before entering and after exiting any `preproc_*` subtree, force `'\n'`.
-///   For compound preproc constructs (`preproc_ifdef`, `preproc_if`), also
-///   insert `'\n'` before body content so `#ifdef FOO` and its body are
-///   separated by a newline.
-pub fn compress(tree: &Tree, source: &str) -> String {
-    compress_impl(tree, source, |_node, _src| false)
-}
-
-/// Like `compress`, but also strips `#include` and `#pragma once` lines
-/// in a single tree traversal — avoiding a second parse.
-///
-/// The caller passes the **original (un-stripped)** source and tree; this
-/// function skips `preproc_include` and `#pragma once` subtrees entirely
-/// (no content emitted, no trailing `\n`).
-pub fn compress_stripped(tree: &Tree, source: &str) -> String {
-    compress_impl(tree, source, is_strip_node)
-}
-
-// ── Private implementation ──────────────────────────────────────────────────
-
-fn is_strip_node(node: &tree_sitter::Node, source: &str) -> bool {
-    match node.kind() {
-        "preproc_include" => true,
-        "preproc_call" => node
-            .utf8_text(source.as_bytes())
-            .is_ok_and(|t| t.trim() == "#pragma once"),
-        _ => false,
-    }
-}
-
-/// Top-level preprocessor *directive* nodes — these open a preprocessing
-/// line or block.  Sub-element nodes like `preproc_params` and `preproc_arg`
-/// live inside a directive and must *not* trigger a separating newline.
-fn is_preproc_sub_element(kind: &str) -> bool {
-    matches!(kind, "preproc_params" | "preproc_arg" | "preproc_defined")
-}
-
-/// Top-level preprocessor directive — any `preproc_*` node that is not
-/// a sub-element.
-pub(crate) fn is_preproc_directive(kind: &str) -> bool {
-    kind.starts_with("preproc_") && !is_preproc_sub_element(kind)
-}
-
-/// Whether this directive node is a *compound* directive whose body
-/// spans multiple logical lines (e.g. `#ifdef … #endif`).
-pub(crate) fn is_compound_directive(kind: &str) -> bool {
-    kind == "preproc_ifdef" || kind == "preproc_if"
-}
-
-/// How many non-`#` non-leaf siblings appear *before* the body content
-/// inside this directive.
-///
-/// `preproc_if` / `preproc_elif` / `preproc_elifdef`:
-///   `#if`, CONDITION(non-leaf), BODY(non-leaf) → 1 (skip condition)
-/// `preproc_ifdef` / `preproc_else` / everything else:
-///   `#ifdef`, FOO(leaf), BODY(non-leaf) → 0 (first non-leaf IS body)
-fn body_siblings_before_body(kind: &str) -> usize {
-    match kind {
-        "preproc_if" | "preproc_elif" | "preproc_elifdef" => 1,
-        _ => 0,
-    }
-}
-
-fn compress_impl(
-    tree: &Tree,
-    source: &str,
-    mut skip_node: impl FnMut(&tree_sitter::Node, &str) -> bool,
-) -> String {
-    let mut st = CompressorState::new(source.len() / 2);
-    let mut cursor = tree.walk();
-
-    loop {
-        let node = cursor.node();
-        let is_leaf = node.child_count() == 0;
-
-        if is_leaf {
-            emit_leaf_token(&mut st, &node, &cursor, source);
-        }
-
-        if !skip_node(&node, source) && cursor.goto_first_child() {
-            if is_preproc_directive(node.kind()) {
-                st.enter_preproc_directive();
+            // Phase-two splices inside raw strings are part of their value.
+            if text.contains("R\"") {
+                out.push_str(input.raw(span.clone()));
+            } else {
+                out.push_str(text);
             }
-            if is_compound_directive(node.kind()) {
-                st.enter_compound_directive(node.kind());
-            }
-            if st.compound_depth > 0 && is_preproc_directive(node.kind()) {
-                st.body_nl_counter = Some(body_siblings_before_body(node.kind()));
-            }
-            continue;
-        }
-
-        loop {
-            if cursor.goto_next_sibling() {
-                st.on_next_sibling(&cursor.node(), source);
-                break;
-            }
-            if !cursor.goto_parent() {
-                return st.finish();
-            }
-            if is_preproc_directive(cursor.node().kind()) {
-                st.exit_preproc_directive(cursor.node().kind());
-            }
+            self.prev = text;
+            self.end = span.end;
         }
     }
 }
 
-pub(crate) fn is_ident_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
+fn needs_space(left: &str, right: &str, scratch: &mut String) -> bool {
+    let a = left.as_bytes()[left.len() - 1];
+    let b = right.as_bytes()[0];
+    if ident(a) && ident(b) {
+        return true;
+    }
+    // Some tokens require more than a single token of lookahead. Never let
+    // separate dots form an ellipsis, or change the C++ <:: exception.
+    if matches!(
+        (a, b),
+        (b'/', b'/' | b'*')
+            | (b'.', b'.')
+            | (b'<', b':')
+            | (b':', b'>')
+            | (b'?', b'?')
+            | (b'\\', _)
+            | (_, b'\\')
+    ) {
+        return true;
+    }
+    if matches!(a, b';' | b',' | b'(' | b')' | b'{' | b'}' | b'[' | b']') {
+        return false;
+    }
+
+    scratch.clear();
+    scratch.push_str(left);
+    scratch.push_str(right);
+    token_len(scratch).ok() != Some(left.len())
 }
-
-// ── Tests ───────────────────────────────────────────────────────────────────
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parser::parse_source;
 
     fn compress_source(source: &str) -> String {
-        let tree = parse_source(source).unwrap();
-        compress(&tree, source)
+        compress(source).unwrap()
     }
 
     #[test]
@@ -326,7 +145,7 @@ mod tests {
         let src = "#include \"a.h\"\n#include \"b.h\"\nint x;";
         let result = compress_source(src);
         assert!(
-            result.contains("\n#include\"b.h\"\n"),
+            result.contains("\n#include \"b.h\"\n"),
             "each preproc gets \\n"
         );
     }
@@ -414,7 +233,6 @@ mod tests {
 func();
         "#;
         let result = compress_source(src);
-        eprintln!("{result}");
         assert!(
             result.contains("Actions\nfunc"),
             "macro body and normal statement must be separated by newline: got {result:?}"
@@ -430,7 +248,7 @@ func();
         let src = "#define A(b, c) \\\n    some \\\n    actions\nint main() {}\n";
         let result = compress_source(src);
         assert!(
-            result.starts_with("#define A(b,c)"),
+            result.starts_with("#define A(b, c)"),
             "macro name and params must not be line-separated: got {result:?}"
         );
         assert!(
@@ -463,9 +281,8 @@ func();
 #endif
         "#;
         let result = compress_source(src);
-        eprintln!("{result}");
         assert!(
-            result.starts_with("#if defined(__linux__)\nfunc1();\n#endif\n#if 2>1\nfunc2();\n#else\nfunc3();\n#endif"),
+            result.starts_with("#if defined(__linux__)\nfunc1();\n#endif\n#if 2 > 1\nfunc2();\n#else\nfunc3();\n#endif"),
             "unexpected output: {result:?}"
         );
     }
@@ -527,7 +344,7 @@ func();
         let s = compress_source("#define FOO BAR\n");
         assert!(s.contains("FOO BAR"), "#define FOO BAR: {s:?}");
         let s = compress_source("#define FOO\"abc\"\n");
-        assert!(s.contains("FOO \"abc\""), "#define FOO\"abc\": {s:?}");
+        assert!(s.contains("FOO\"abc\""), "#define FOO\"abc\": {s:?}");
         let s = compress_source("#define FOO (X)\n");
         assert!(s.contains("FOO (X)"), "#define FOO (X): {s:?}");
     }

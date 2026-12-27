@@ -25,72 +25,117 @@ fn different_files_in_branches() {
 }
 
 #[test]
-fn same_file_different_contexts() {
-    let resolver = FixtureResolver::new([("u.h", "int u;\n")]);
-    let src = "#ifdef X\n#include \"u.h\"\n#else\n#include \"u.h\"\n#endif\n";
-    let result = expand_default("main.cpp", src, &resolver).unwrap();
-
-    // u.h should appear once in each branch
+fn exhaustive_branches_share_only_an_identical_include() {
+    let resolver = FixtureResolver::new([("x.h", "#pragma once\nint x;\n")]);
+    let src = "#ifdef A\n#include \"x.h\"\n#elifdef B\n#include \"x.h\"\n#else\n#include \"x.h\"\n#endif\n#include \"x.h\"\n";
     assert_eq!(
-        result.matches("int u;").count(),
-        2,
-        "u.h must be expanded in both branches (different contexts)"
-    );
-    assert!(result.contains("#ifdef X\nint u;\n#else\nint u;\n#endif"));
-}
-
-#[test]
-fn same_file_same_context_dedup() {
-    let resolver = FixtureResolver::new([("u.h", "int u;\n")]);
-    let src = "#include \"u.h\"\n#include \"u.h\"\nint x;\n";
-    let result = expand_default("main.cpp", src, &resolver).unwrap();
-
-    assert_eq!(
-        result.matches("int u;").count(),
-        1,
-        "u.h should appear only once in same context"
-    );
-    assert!(!result.contains("#include \"u.h\""));
-}
-
-#[test]
-fn same_ifdef_twice() {
-    let resolver = FixtureResolver::new([("a.h", "int a;\n")]);
-    let src = "#ifdef FOO\n#include \"a.h\"\n#endif\n#ifdef FOO\n#include \"a.h\"\n#endif\n";
-    let result = expand_default("main.cpp", src, &resolver).unwrap();
-
-    // Same #ifdef FOO → same context → a.h should be expanded once
-    assert_eq!(
-        result.matches("int a;").count(),
-        1,
-        "same #ifdef FOO twice must be equivalent contexts"
+        expand_default("main.cpp", src, &resolver).unwrap(),
+        "int x;\n"
     );
 }
 
 #[test]
-fn if_condition_whitespace_normalized() {
-    let resolver = FixtureResolver::new([("x.h", "int x;\n")]);
-    let src = "#if A == B\n#include \"x.h\"\n#endif\n#if A==B\n#include \"x.h\"\n#endif\n";
+fn intersection_at_join_drops_only_must_includes() {
+    let resolver = FixtureResolver::new([
+        ("x.h", "#pragma once\nint x;\n"),
+        ("y.h", "#pragma once\nint y;\n"),
+    ]);
+    let src = r#"#ifdef A
+#include "x.h"
+#include "y.h"
+#else
+#include "x.h"
+#endif
+#include "x.h"
+#include "y.h"
+#include "y.h"
+"#;
     let result = expand_default("main.cpp", src, &resolver).unwrap();
-
-    // Token sequences for both conditions are ["A", "==", "B"] → same context
-    assert_eq!(
-        result.matches("int x;").count(),
-        1,
-        "#if A == B and #if A==B must be equivalent (same token seq)"
-    );
+    assert_eq!(result.matches("int x;").count(), 2);
+    assert_eq!(result.matches("int y;").count(), 2);
+    assert_eq!(result.matches("#ifndef TX").count(), 1);
 }
 
 #[test]
-fn ifdef_different_identifiers_not_equivalent() {
-    let resolver = FixtureResolver::new([("u.h", "int u;\n")]);
-    let src = "#ifdef FOO\n#include \"u.h\"\n#endif\n#ifdef BAR\n#include \"u.h\"\n#endif\n";
-    let result = expand_default("main.cpp", src, &resolver).unwrap();
+fn macro_changes_and_opposite_conditions_keep_both_sites() {
+    let resolver = FixtureResolver::new([("x.h", "#pragma once\nint x;\n")]);
+    for middle in ["#ifndef A", "#define A\n#ifdef A", "#ifdef A"] {
+        let src = format!(
+            "#ifdef A\n#include \"x.h\"\n#endif\n{middle}\n#include \"x.h\"\n#endif\nint TX0;\n"
+        );
+        let result = expand_default("main.cpp", &src, &resolver).unwrap();
+        assert_eq!(result.matches("int x;").count(), 2);
+        assert!(result.contains("#ifndef TX1"));
+        assert!(!result.contains("#define TX0"));
+    }
+}
 
-    // Different identifiers → different contexts → u.h in both
-    assert_eq!(
-        result.matches("int u;").count(),
-        2,
-        "#ifdef FOO vs #ifdef BAR must be different contexts"
+#[test]
+fn guarded_body_can_be_skipped_with_its_children() {
+    let resolver = FixtureResolver::new([
+        (
+            "x.h",
+            "#pragma once\n#ifdef NEED\n#include \"y.h\"\n#endif\n",
+        ),
+        ("y.h", "#pragma once\nint y;\n"),
+    ]);
+    let src =
+        "#ifdef A\n#include \"x.h\"\n#endif\n#define NEED\n#include \"x.h\"\n#include \"y.h\"\n";
+    let out = expand_default("main.cpp", src, &resolver).unwrap();
+    assert_eq!(out.matches("int y;").count(), 3);
+    assert!(out.ends_with("int y;\n#endif\n"));
+}
+
+#[test]
+fn do_not_resolve_dead_includes() {
+    let src = "#if /* disabled */ 0\n#error can't compile\n#include \"absent.h\"\n#elif 1\nint x;\n#else\n#include HEADER\n#endif\n";
+    let out = expand_default("main.cpp", src, &FixtureResolver::empty()).unwrap();
+    assert!(out.contains("int x;"));
+    assert!(!out.contains("#include"));
+}
+
+#[test]
+fn traditional_guards_respect_undef_and_external_changes() {
+    let resolver =
+        FixtureResolver::new([("x.h", "#if !defined(X_H)\n#define X_H\nint x;\n#endif\n")]);
+    let src = "#include \"x.h\"\n#include \"x.h\"\n#undef X_H\n#include \"x.h\"\n#include <other>\n#include \"x.h\"\n";
+    let out = expand_default("main.cpp", src, &resolver).unwrap();
+    assert_eq!(out.matches("int x;").count(), 3);
+}
+
+#[test]
+fn identical_branch_chains_do_not_grow_exponentially() {
+    let resolver = FixtureResolver::new(
+        (0..12)
+            .map(|i| {
+                (
+                    format!("{i}.h"),
+                    format!(
+                        "#if FLAG{i}\n#include \"{0}.h\"\n#else\n#include \"{0}.h\"\n#endif\n",
+                        i + 1
+                    ),
+                )
+            })
+            .chain([("12.h".to_owned(), "#pragma once\nstruct X {};\n".to_owned())]),
     );
+    let result = expand_default("main.cpp", "#include \"0.h\"\n", &resolver).unwrap();
+    assert_eq!(result.matches("struct X").count(), 1);
+    assert_eq!(result.matches("#if FLAG").count(), 12);
+}
+
+#[test]
+fn once_bits_cover_more_than_one_word() {
+    let resolver = FixtureResolver::new(
+        (0..130).map(|i| (format!("{i}.h"), format!("#pragma once\nint x{i};\n"))),
+    );
+    let src: String = (0..130).map(|i| format!("#include \"{i}.h\"\n")).collect();
+    let out = expand_default(
+        "main.cpp",
+        &format!("#ifdef A\n{src}#endif\n{src}{src}"),
+        &resolver,
+    )
+    .unwrap();
+    assert_eq!(out.matches("#ifndef TX").count(), 130);
+    assert_eq!(out.matches("int x").count(), 260);
+    assert_eq!(resolver.reads(), 130);
 }

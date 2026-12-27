@@ -9,37 +9,37 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::Serialize;
 use texpand_core::expander::{ExpandOptions, expand};
-use texpand_core::resolver::FileResolver;
+use texpand_core::resolver::{FileResolver, include_candidates};
 
 // ── File resolver (uses std::fs via WASI) ─────────────────────────────────────
 
 struct WasiFsResolver {
-    include_paths: Vec<String>,
+    include_paths: Vec<PathBuf>,
+}
+
+// WASI paths name files inside guest mounts. Leave access checks to the
+// runtime and use the normalized guest path as the cache/once identity.
+fn normalize(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir if out.file_name().is_some() => {
+                out.pop();
+            }
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 impl FileResolver for WasiFsResolver {
     fn resolve(&self, includer_path: &Path, include_path: &str) -> Result<PathBuf> {
-        let path = Path::new(include_path);
-
-        if path.is_absolute() {
-            return Ok(path.into());
-        }
-
-        if let Some(parent) = Path::new(includer_path).parent() {
-            let candidate = parent.join(path);
-            if candidate.exists() {
-                return Ok(candidate);
-            }
-        }
-
-        for prefix in &self.include_paths {
-            let candidate = Path::new(prefix).join(path);
-            if candidate.exists() {
-                return Ok(candidate);
-            }
-        }
-
-        anyhow::bail!("texpand: file not found in workspace: {}", include_path)
+        let path = include_candidates(includer_path, include_path, &self.include_paths)
+            .find(|candidate| candidate.is_file())
+            .with_context(|| format!("include file not found: {include_path}"))?;
+        Ok(normalize(&path))
     }
 
     fn read_content(&self, resolved_path: &Path) -> Result<String> {
@@ -62,7 +62,7 @@ struct ExpandResult {
 
 pub fn main() {
     let entry_path: PathBuf = match std::env::var("TEXPAND_ENTRY_PATH") {
-        Ok(p) => p.into(),
+        Ok(p) => normalize(Path::new(&p)),
         Err(e) => {
             println!("{}", error_json(format!("TEXPAND_ENTRY_PATH not set: {e}")));
             return;
@@ -73,11 +73,11 @@ pub fn main() {
         .map(|v| v == "true")
         .unwrap_or(false);
 
-    let include_paths: Vec<String> = std::env::var("TEXPAND_INCLUDE_PATHS")
+    let include_paths: Vec<PathBuf> = std::env::var("TEXPAND_INCLUDE_PATHS")
         .unwrap_or_default()
         .split(',')
         .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
+        .map(PathBuf::from)
         .collect();
 
     eprintln!("[texpand] entry_path={}", entry_path.display());

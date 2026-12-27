@@ -3,5 +3,6 @@
 
 pub mod compressor;
 pub mod expander;
-pub mod parser;
+mod lexer;
+mod parser;
 pub mod resolver;

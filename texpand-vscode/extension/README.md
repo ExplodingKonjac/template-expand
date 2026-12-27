@@ -50,9 +50,17 @@ Search for `texpand` in VSCode settings:
 
 ## Known Issues
 
-None yet.
+Unguarded local headers are expanded at every inclusion. Use `#pragma once` or a conventional include guard for headers that should be included only once. The expander may generate macros such as `TX0` for conditional includes. Avoid defining these in external build flags or system headers.
+
+Macro-generated include paths, missing local dependencies and direct uses of location-sensitive constructs such as `__LINE__` and `__has_include` produce diagnostics. Compression preserves directive lines and possible macro argument spacing. It rejects unbalanced parentheses in macro replacements.
 
 ## Release Notes
+
+### 0.3.0
+
+- Conditional includes now respect `#pragma once` and conventional include guards. Unguarded headers and system headers keep their original inclusion order and count.
+- Compression preserves operator boundaries, string contents, preprocessor lines and spacing that affects macro stringification.
+- Unresolved local includes and unsupported location-dependent expressions now produce diagnostics.
 
 ### 0.2.2
 

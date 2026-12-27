@@ -23,3 +23,16 @@ pub trait FileResolver {
     /// Returns the content of the file on success.
     fn read_content(&self, resolved_path: &Path) -> Result<String>;
 }
+
+/// Search quoted includes relative to their immediate includer, then in the
+/// configured directories. Let each frontend establish the file's identity.
+pub fn include_candidates<'a>(
+    includer: &'a Path,
+    name: &'a str,
+    paths: &'a [PathBuf],
+) -> impl Iterator<Item = PathBuf> + 'a {
+    let path = Path::new(name);
+    let parent = includer.parent().unwrap_or(Path::new(""));
+    let extra = if path.is_absolute() { &[] } else { paths };
+    std::iter::once(parent.join(path)).chain(extra.iter().map(move |dir| dir.join(path)))
+}

@@ -45,7 +45,7 @@ fn expand_deep_chain() {
 #[test]
 fn expand_diamond_dep() {
     let resolver = FixtureResolver::new([
-        ("base.h", "int base = 0;\n"),
+        ("base.h", "#pragma once\nint base = 0;\n"),
         ("left.h", "#include \"base.h\"\nint left = base;\n"),
         ("right.h", "#include \"base.h\"\nint right = base;\n"),
     ]);

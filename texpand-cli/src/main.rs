@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use texpand_core::{
     expander::{ExpandOptions, expand},
-    resolver::FileResolver,
+    resolver::{FileResolver, include_candidates},
 };
 
 mod config;
@@ -51,36 +51,13 @@ struct FsResolver {
     include_paths: Vec<PathBuf>,
 }
 
-impl FsResolver {
-    fn new(include_paths: Vec<PathBuf>) -> Self {
-        Self { include_paths }
-    }
-}
-
 impl FileResolver for FsResolver {
     fn resolve(&self, includer_path: &Path, include_path: &str) -> Result<PathBuf> {
-        let path = Path::new(include_path);
-        if path.is_absolute() {
-            return std::fs::canonicalize(path).with_context(|| "failed to canonicalize path");
-        }
-
-        if let Some(includer_dir) = Path::new(includer_path).parent() {
-            let candidate = includer_dir.join(path);
-            if candidate.exists() {
-                return std::fs::canonicalize(candidate)
-                    .with_context(|| "failed to canonicalize path");
-            }
-        }
-
-        for inc_path in &self.include_paths {
-            let candidate = inc_path.join(path);
-            if candidate.exists() {
-                return std::fs::canonicalize(candidate)
-                    .with_context(|| "failed to canonicalize path");
-            }
-        }
-
-        anyhow::bail!("include file not found: {include_path}")
+        let path = include_candidates(includer_path, include_path, &self.include_paths)
+            .find(|candidate| candidate.is_file())
+            .with_context(|| format!("include file not found: {include_path}"))?;
+        std::fs::canonicalize(&path)
+            .with_context(|| format!("failed to canonicalize '{}'", path.display()))
     }
 
     fn read_content(&self, resolved_path: &Path) -> Result<String> {
@@ -136,26 +113,24 @@ fn main() -> Result<()> {
         config.default_compress
     };
 
-    let (entry_path, entry_source, source_dir) = if args.input.as_os_str() == "-" {
+    let (entry_path, entry_source) = if args.input.as_os_str() == "-" {
         let mut source = String::new();
         std::io::stdin()
             .read_to_string(&mut source)
             .context("failed to read source from stdin")?;
         let cwd = std::env::current_dir().context("failed to get current directory")?;
-        ("-".into(), source, cwd)
+        (cwd.join("-"), source)
     } else {
         let path = std::fs::canonicalize(&args.input)
             .with_context(|| format!("cannot access '{}'", args.input.display()))?;
         let source = std::fs::read_to_string(&path)
             .with_context(|| format!("cannot read '{}'", args.input.display()))?;
-        let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
-        (path, source, dir)
+        (path, source)
     };
 
-    let mut resolver_paths = Vec::new();
-    resolver_paths.push(source_dir);
-    resolver_paths.extend(cli_include_paths);
-    let resolver = FsResolver::new(resolver_paths);
+    let resolver = FsResolver {
+        include_paths: cli_include_paths,
+    };
 
     let opts = ExpandOptions { compress };
     let result = expand(&entry_path, &entry_source, &resolver, &opts)?;
